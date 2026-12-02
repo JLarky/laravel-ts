@@ -31,8 +31,7 @@ function isValidHost(value: string): boolean {
  * header decides. The first comma-separated forwarded value wins, and an invalid host falls
  * through to the next candidate, ending at `localhost`.
  */
-export function requestOrigin(request: Request): string {
-  const url = new URL(request.url);
+export function requestOrigin(request: Request, url: URL = new URL(request.url)): string {
   const forwarded = (name: string): string | undefined => {
     const value = request.headers.get(name);
     if (value === null) return;

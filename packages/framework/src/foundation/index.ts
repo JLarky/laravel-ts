@@ -15,7 +15,7 @@ setRequestContextResolver(() => {
   const request = currentRequest();
   if (!request) return;
   const url = new URL(request.url);
-  return { origin: requestOrigin(request), path: url.pathname, query: url.search.slice(1) };
+  return { origin: requestOrigin(request, url), path: url.pathname, query: url.search.slice(1) };
 });
 
 type RouteFile = (router: Router) => void;
