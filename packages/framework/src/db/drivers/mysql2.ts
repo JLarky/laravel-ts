@@ -1,5 +1,5 @@
 import mysql from "mysql2";
-import type { Pool, PoolConnection } from "mysql2";
+import type { ExecuteValues, Pool, PoolConnection } from "mysql2";
 import type { ConnectionConfig, Driver, ExecResult, Executor, Row, Value } from "../driver.ts";
 import { timestampFromDatetime } from "../timestamp.ts";
 
@@ -29,12 +29,16 @@ function normalize(rows: Row[], fields: FieldPacket[] | undefined): Row[] {
   return rows;
 }
 
-type Queryable = Pick<Pool, "query"> | Pick<PoolConnection, "query">;
+type Queryable = Pick<Pool, "execute"> | Pick<PoolConnection, "execute">;
 
 function executorOf(target: Queryable): Executor {
+  // `execute()` runs statements through MySQL's binary protocol: the server prepares each distinct
+  // SQL text once and mysql2 caches the prepared statement per connection (maxPreparedStatements,
+  // default 16000), matching Rust's sqlx `HasStatementCache`. LIMIT/OFFSET are inlined as literals
+  // by the query builder, so the statement text — and therefore the cache key — is stable per page.
   const run = (sql: string, params: readonly Value[]) =>
     new Promise<[unknown, FieldPacket[] | undefined]>((resolve, reject) => {
-      (target as Pool).query(sql, params as unknown[], (error, result, fields) =>
+      (target as Pool).execute(sql, params as unknown as ExecuteValues[], (error, result, fields) =>
         error ? reject(error) : resolve([result, fields as FieldPacket[] | undefined]),
       );
     });
