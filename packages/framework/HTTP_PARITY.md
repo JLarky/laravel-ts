@@ -11,7 +11,7 @@ regular GET. `/up` therefore runs the globals, including host validation.
 | --- | --- | --- |
 | `SecurityHeaders` | Ported | Adds `X-Frame-Options: SAMEORIGIN` and `X-Content-Type-Options: nosniff` to all responses, including errors. Existing response values win. |
 | `TrustHosts` | Ported | Outside `local` and `testing`, accepts the `APP_URL` host and its subdomains. `APP_URL` defaults to `http://localhost`. Rejection is a 400 with JSON message `Bad request.` when negotiated. |
-| `HandleCors` | Ported | Default scope is `api/*`, independent of the routing prefix. Emits `Access-Control-Allow-Origin: *` and varies on `Origin`, `Access-Control-Request-Method`, and `Access-Control-Request-Headers`. An OPTIONS preflight with an access-control request method gets an empty 200 and mirrors the requested method and headers. Plain OPTIONS reaches routing. |
+| `HandleCors` | Ported | Default scope is `api/*`, independent of the routing prefix. Emits `Access-Control-Allow-Origin: *` and varies on `Access-Control-Request-Method` and `Access-Control-Request-Headers` (tower-http's vary for mirrored methods/headers; the wildcard origin is constant, so no `origin` vary). An OPTIONS preflight with an access-control request method gets an empty 200 and mirrors the requested method and headers. Plain OPTIONS reaches routing. |
 | `SpoofMethods` | Skipped | The benchmark uses GET. The app has no PUT, PATCH, or DELETE targets for POST overrides. POST form parsing and validation are outside the slice. |
 | `TrimStrings` | Skipped | The chirp handlers and model binding do not read the parsed body input this middleware transforms. |
 | `ConvertEmptyStringsToNull` | Skipped | The chirp handlers and model binding do not read parsed body input. |
@@ -39,8 +39,10 @@ the request headers. A bare path under `/api/v1` does not make an unmatched
 request an API route. Clients can send `Accept: application/json` for the JSON
 404. Wrong methods get 405 with `Allow: GET,HEAD`. HEAD uses the GET handler
 and omits the body. Production JSON uses `Content-Type: application/json`.
-The fallback HTML preserves status and reason with a minimal page. Rust's
-HTML templates and detailed debug diagnostics are outside the slice.
+The fallback HTML is `errors::page::simple` ported byte for byte (see
+`src/http/error-page.ts`, which embeds `laravel-rust-http`'s `errors/page.css`
+verbatim and escapes through `html::escape`). Rust's debug diagnostics page
+is outside the slice.
 
 ## Request context and database integration
 
@@ -58,11 +60,14 @@ const page = url?.searchParams.get("page");
 ```
 
 Foundation passes the origin, path and raw query to the DB paginator through
-`setRequestContextResolver`. The CLI configures W2's DB facade from the merged
-`DB_*` and `DATABASE_URL` values. `migrate [--force]` invokes the DB package's
-`runMigrations` and closes the pool. In production, `--force` bypasses the
-interactive confirmation. The W1 DB package is a placeholder and its runner
-reports that the implementation is unavailable.
+`setRequestContextResolver`, calling it once at boot. The origin comes from
+`requestOrigin` (`request.rs::origin`): `X-Forwarded-Proto`/`X-Forwarded-Host`
+first (first comma-separated value, validated), then the `Host` header, then
+the URL, then `localhost` — and since `TrustProxies` strips the forwarded
+headers by default, the `Host` header decides in practice, as in Rust. The CLI
+configures W2's DB facade from the merged `DB_*` and `DATABASE_URL` values.
+`migrate [--force]` invokes the DB package's `runMigrations` and closes the
+pool. In production, `--force` bypasses the interactive confirmation.
 
 ## Verification
 
@@ -73,12 +78,10 @@ npm ci
 npm run typecheck
 npm test
 bun test packages/framework/src/http/http.test.ts
-deno test --node-modules-dir=manual packages/framework/src/http/http.test.ts
-npm run smoke
+deno test --no-check --node-modules-dir=manual packages/framework/src/http/http.test.ts
+npm run test:db   # needs MySQL: docker compose -p ltsw2 -f packages/framework/docker-compose.test.yml up -d --wait
 ```
 
-The smoke script typechecks a temporary copy of the app, supplies an empty
-migration list if W2's migration files are absent, and installs an in-memory
-chirp binding before loading the real `main.ts`. It starts each runtime on a
-separate ephemeral loopback port and checks `/up` and `/api/v1/chirps/1` with
-curl. The app source is used as written.
+The former `npm run smoke` (an in-memory chirp binding stub that bypassed the
+real db layer) was removed when W2's db landed; `conformance/run.ts` against a
+served app on each runtime is the replacement end-to-end check.

@@ -1,7 +1,7 @@
 import process from "node:process";
 import { createInterface } from "node:readline/promises";
 import { configFromEnv, db, detectDriver, runMigrations, setRequestContextResolver } from "../db/index.ts";
-import { currentRequest } from "../http/context.ts";
+import { currentRequest, requestOrigin } from "../http/context.ts";
 import { httpHandler } from "../http/middleware.ts";
 import { Router } from "../http/router.ts";
 import { serve } from "../runtime/serve.ts";
@@ -15,7 +15,7 @@ setRequestContextResolver(() => {
   const request = currentRequest();
   if (!request) return;
   const url = new URL(request.url);
-  return { origin: url.origin, path: url.pathname, query: url.search.slice(1) };
+  return { origin: requestOrigin(request), path: url.pathname, query: url.search.slice(1) };
 });
 
 type RouteFile = (router: Router) => void;

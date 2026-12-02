@@ -9,8 +9,7 @@
   "scripts": {
     "test": "node --test packages/framework/src/http/http.test.ts",
     "test:db": "npm --workspace @laravel-ts/framework test",
-    "typecheck": "tsc",
-    "smoke": "bash packages/framework/src/runtime/smoke.sh"
+    "typecheck": "tsc"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

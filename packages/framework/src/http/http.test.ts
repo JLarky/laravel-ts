@@ -140,7 +140,8 @@ test("CORS preflights bypass routing and plain OPTIONS returns Allow", async () 
   assert.equal(preflight.headers.get("access-control-allow-origin"), "*");
   assert.equal(preflight.headers.get("access-control-allow-methods"), "POST");
   assert.equal(preflight.headers.get("access-control-allow-headers"), "authorization, x-example");
-  assert.equal(preflight.headers.get("vary"), "origin, access-control-request-method, access-control-request-headers");
+  // tower-http's vary for mirrored methods/headers; `AllowOrigin::any()` is constant, so no `origin`.
+  assert.equal(preflight.headers.get("vary"), "access-control-request-method, access-control-request-headers");
 
   const plain = await handle(request("/api/v1/chirps/1", { method: "OPTIONS" }));
   assert.equal(plain.status, 200);

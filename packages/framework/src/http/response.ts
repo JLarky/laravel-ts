@@ -1,14 +1,9 @@
-import { STATUS_CODES } from "node:http";
+import { errorPage, htmlEscape, reasonPhrase } from "./error-page.ts";
 
-const reasons: Record<number, string> = {
-  413: "Content Too Large",
-  419: "Page Expired",
-  422: "Unprocessable Content",
-  500: "Server Error",
-};
+export { htmlEscape };
 
 function reason(status: number): string {
-  return reasons[status] ?? STATUS_CODES[status] ?? "Error";
+  return reasonPhrase(status);
 }
 
 export class HttpError extends Error {
@@ -67,7 +62,6 @@ export function renderError(error: unknown, request: Request, api: boolean, debu
     return json({ message }, status);
   }
 
-  const title = `${status} ${reason(status)}`;
-  const body = `<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>${title}</title><body><strong>${status}</strong> ${reason(status)}</body></html>`;
+  const body = errorPage(status, message);
   return textResponse(body, "text/html; charset=utf-8", status);
 }

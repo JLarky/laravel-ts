@@ -11,7 +11,7 @@ const forwardedHeaders = [
   "forwarded", "x-forwarded-for", "x-forwarded-host",
   "x-forwarded-port", "x-forwarded-prefix", "x-forwarded-proto",
 ];
-const corsVary = "origin, access-control-request-method, access-control-request-headers";
+const corsVary = "access-control-request-method, access-control-request-headers";
 
 export function httpHandler(
   dispatch: (request: Request) => Promise<Response>,
