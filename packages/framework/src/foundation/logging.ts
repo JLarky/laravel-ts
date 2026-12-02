@@ -453,6 +453,13 @@ class ChannelSubscriber implements Subscriber {
       channel.writer(channel.format === "json" ? jsonLine(event, channel) : textLine(event, channel));
     }
   }
+
+  /** `tracing`'s callsite interest: a channel's filter alone decides, before a line is built. */
+  eventEnabled(level: Level, target: string): boolean {
+    return this.#channels.some((channel) =>
+      channelEnabled(channel, { kind: "event", target, name: "", level })
+    );
+  }
 }
 
 /** Build the subscriber that `init_logging` installs, with the given writer per destination. */

@@ -15,19 +15,30 @@ export class HttpError extends Error {
   }
 }
 
+/**
+ * Marks a response whose body is one complete in-memory buffer. The kernel wraps every response
+ * body, as `kernel.rs:183` does; a body the runtime already owns whole ends as soon as it is
+ * handed over, so the kernel records the request line's status on the spot instead of adapting
+ * the stream (`InContext` has nothing left to poll: Rust's `Full` body only ever yields the
+ * buffer it already holds). Set by {@link textResponse}; read with the `in` operator.
+ */
+export const COMPLETE_BODY = Symbol("laravel.completeBody");
+
 export function json(value: unknown, status = 200): Response {
   return textResponse(JSON.stringify(value), "application/json", status);
 }
 
 function textResponse(body: string, contentType: string, status: number): Response {
   const bytes = new TextEncoder().encode(body);
-  return new Response(bytes, {
+  const response = new Response(bytes, {
     status,
     headers: {
       "content-type": contentType,
       "content-length": String(bytes.length),
     },
   });
+  Object.defineProperty(response, COMPLETE_BODY, { value: true });
+  return response;
 }
 
 function preferredType(request: Request): string | undefined {

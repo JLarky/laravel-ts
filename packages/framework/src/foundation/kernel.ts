@@ -1,22 +1,29 @@
-// Ports `laravel-rust-0.1.4/src/foundation/kernel.rs`: the request span, the
-// request's context scope, the request line written when the response's body
-// ends, and the route and status fields recorded on the span. The kernel wraps
-// the whole request — here around the existing `httpHandler`, there around the
-// router — so everything a request does runs inside it.
+// Ports `laravel-rust-0.1.4/src/foundation/kernel.rs`: the kernel work every
+// request pays for before the middleware stack runs — proxy headers stripped,
+// trailing slashes trimmed, the URL parsed once, the request ID chosen, the
+// request's span and context scope entered, and the summary line that is
+// written when the response's body ends, with the route and status fields
+// recorded on the span. The kernel wraps the whole request — here around the
+// middleware stack, there around the router — so everything a request does
+// runs inside it.
 //
 // Skipped, with the reason recorded in `HTTP_PARITY.md`: the health-check and
 // reload-stream spans (`Span::none()`), the shutdown cut-off, and `RecordRoot`,
 // which only the testing layer and Laravel Cloud use.
 
 import { STATUS_CODES } from "node:http";
-import { requestOrigin } from "../http/context.ts";
+import { requestContext, requestOrigin } from "../http/context.ts";
+import { TrustProxies } from "../http/middleware/proxies.ts";
 import { requestIdOf } from "../http/request-id.ts";
+import { COMPLETE_BODY } from "../http/response.ts";
+import { rebuildRequest, NO_INPUT, type RequestState } from "../http/state.ts";
 import {
   createSpan,
   DisplayValue,
   durationMs,
   emitEvent,
   endNow,
+  eventEnabled,
   fail,
   httpMethod,
   requestScope,
@@ -33,26 +40,56 @@ export interface KernelOptions {
   /** `config.app.env`: outside local development the request line stays at debug level. */
   env: string;
   debug: boolean;
+  /** `APP_URL`, whose host `TrustHosts` trusts outside `local` and `testing`. */
+  appUrl: string;
 }
 
-/** The kernel's layer around the handler, as `kernel.rs::wrap`'s `Handle` is the outermost layer. */
+/**
+ * The kernel's layer around the stack, as `kernel.rs::wrap`'s `Handle` is the outermost layer.
+ * The request's URL is parsed once here, as Rust's request arrives with its `Uri` already
+ * parsed, and every part the request needs travels on the state.
+ */
 export function kernelHandler(
-  handle: (request: Request) => Promise<Response>,
-  { env }: KernelOptions,
+  stack: (state: RequestState) => Promise<Response>,
+  { env, debug, appUrl }: KernelOptions,
 ): (request: Request) => Promise<Response> {
-  return (incoming) => {
-    const url = new URL(incoming.url);
-    const method = incoming.method;
-    const path = url.pathname;
-    const id = requestIdOf(incoming.headers);
-    const origin = requestOrigin(incoming, url);
+  const proxies = new TrustProxies();
 
-    const span = requestSpan(id, method, path, origin);
+  return (incoming) => {
+    // The one URL parse of the request (`kernel.rs:96` reads the already-parsed `Uri`).
+    const url = new URL(incoming.url);
+    let fetch = proxies.apply(incoming, url);
+
+    // `kernel.rs::trim_trailing_slashes`, before the span records the path, without the
+    // `public/` directory exception (static file serving is outside the slice).
+    const pathname = trimTrailingSlashes(url.pathname);
+    if (pathname !== url.pathname) {
+      url.pathname = pathname;
+      fetch = rebuildRequest(fetch, url, fetch.headers);
+    }
+
+    const method = fetch.method;
+    const id = requestIdOf(fetch.headers);
+    const origin = requestOrigin(fetch, url);
+
+    const span = requestSpan(id, method, pathname, origin);
     const scope: RequestScope = {
       span,
       requestId: id,
-      cloudRequestId: incoming.headers.get("cloud-request-id") ?? undefined,
+      cloudRequestId: fetch.headers.get("cloud-request-id") ?? undefined,
       logged: new Map(),
+    };
+    const state: RequestState = {
+      fetch,
+      method,
+      pathname,
+      origin,
+      query: url.search.slice(1),
+      requestId: id,
+      input: NO_INPUT,
+      env,
+      appUrl,
+      debug,
     };
 
     // Outside local development, the platform's access logs already record each request,
@@ -60,15 +97,19 @@ export function kernelHandler(
     const line: RequestLine = {
       span,
       method,
-      path,
+      path: pathname,
       started: performance.now(),
       quiet: env !== "local",
       status: CLIENT_CLOSED_REQUEST,
     };
 
     // The request's span, context, and log line, around everything else.
-    return requestScope.run(scope, async () => {
-      const response = await handle(incoming);
+    return requestScope.run(scope, () => requestContext.run(state, async () => {
+      const response = await stack(state);
+
+      // `kernel.rs:156`: the response carries the request's ID unless it set its own.
+      if (!response.headers.has("x-request-id")) response.headers.set("x-request-id", id);
+
       const status = response.status;
       span.record("http.response.status_code", status);
       if (status >= 500) {
@@ -81,9 +122,35 @@ export function kernelHandler(
       if ((status >= 100 && status < 200) || status === 204 || status === 304) {
         line.status = status;
       }
-      return logged(response, line, scope);
-    });
+
+      // The framing the runtime's transport adds below the kernel: an empty body declares
+      // its length, and a `HEAD` response drops the body it would have had.
+      if (!response.body && !response.headers.has("content-length") && status !== 204 && status !== 304) {
+        response.headers.set("content-length", "0");
+      }
+
+      const outgoing = logged(response, line, scope, state, method !== "HEAD");
+      if (method === "HEAD") {
+        // The transport drops a HEAD response's body below the kernel, as hyper drops it
+        // without polling: the line keeps the 499 of a body that was never read, and the
+        // response the runtime gets carries no body to send.
+        void outgoing.body?.cancel().catch(() => {});
+        return new Response(null, {
+          status: outgoing.status,
+          statusText: outgoing.statusText,
+          headers: outgoing.headers,
+        });
+      }
+      return outgoing;
+    }));
   };
+}
+
+/** `kernel.rs::trim_trailing_slashes`, without the `public/` directory exception. */
+function trimTrailingSlashes(pathname: string): string {
+  if (pathname.length <= 1 || !pathname.endsWith("/")) return pathname;
+  const trimmed = pathname.replace(/\/+$/, "");
+  return trimmed === "" ? "/" : trimmed;
 }
 
 /** A request's summary line, written when the request ends (`kernel.rs::RequestLine`). */
@@ -125,16 +192,22 @@ function requestSpan(id: string, method: string, path: string, origin: string): 
 /** `kernel.rs`'s `RequestLine::drop`: the request's summary line, written once the request ends. */
 function dropRequestLine(line: RequestLine): void {
   const elapsed = (performance.now() - line.started) / 1000;
+  // `kernel.rs` computes `duration_ms` in `Drop`, outside the macro. The elapsed label and the
+  // message are the macro's format arguments: a disabled `tracing::debug!` callsite never
+  // builds them, so neither does a filtered-out line.
   const duration = durationMs(elapsed);
-  emitEvent(
-    line.quiet ? "debug" : "info",
-    REQUEST_TARGET,
-    [
-      ["status", line.status],
-      ["duration_ms", duration],
-    ],
-    `${line.method} ${line.path} ${line.status} ${elapsedLabel(elapsed)}`,
-  );
+  const level = line.quiet ? "debug" : "info";
+  if (eventEnabled(level, REQUEST_TARGET)) {
+    emitEvent(
+      level,
+      REQUEST_TARGET,
+      [
+        ["status", line.status],
+        ["duration_ms", duration],
+      ],
+      `${line.method} ${line.path} ${line.status} ${elapsedLabel(elapsed)}`,
+    );
+  }
   // End the OpenTelemetry span now, so detached background work doesn't inflate its
   // duration. No-op in the benchmark build, which has no `opentelemetry` feature.
   endNow(line.span);
@@ -162,16 +235,30 @@ function elapsedLabel(seconds: number): string {
 }
 
 /**
- * `kernel.rs::Logged`: a response's body that writes the request's line once the
- * body ends. A body that ends or fails records the response's status first; a
- * body the server drops unread keeps the line's status, since the client left
- * first. Reading the body runs inside the request's scope, as `InContext::wrap`
- * reads it inside the request's context and span.
+ * `kernel.rs`'s `Logged` over `InContext::wrap`: a response's body that writes
+ * the request's line once the body ends (`context/body.rs` re-enters the span
+ * and the request's context on every pull). A body that ends or fails records
+ * the response's status first; a body the server drops unread keeps the line's
+ * status, since the client left first.
+ *
+ * Every body is wrapped, as `kernel.rs:183` wraps every one. A body the runtime
+ * already owns whole — `json()` and the error pages build theirs from one
+ * buffer, marked with {@link COMPLETE_BODY} — ends as soon as it is handed
+ * over, so its line is recorded on the spot, without a stream adapter; nothing
+ * is left to poll or to re-enter the context for, the way polling Rust's
+ * `Full` body only ever yields the buffer it already holds. Null bodies do the
+ * same, as Rust's empty body is `is_end_stream` the moment it is dropped.
  */
-function logged(response: Response, line: RequestLine, scope: RequestScope): Response {
+function logged(
+  response: Response,
+  line: RequestLine,
+  scope: RequestScope,
+  state: RequestState,
+  eager: boolean,
+): Response {
   const status = response.status;
   const body = response.body;
-  if (body === null) {
+  if (body === null || (eager && COMPLETE_BODY in response)) {
     line.status = status;
     dropRequestLine(line);
     return response;
@@ -179,37 +266,48 @@ function logged(response: Response, line: RequestLine, scope: RequestScope): Res
 
   const reader = body.getReader();
   let dropped = false;
+  let cancelled = false;
   const dropOnce = () => {
     if (dropped) return;
     dropped = true;
     dropRequestLine(line);
   };
+  let controller: ReadableStreamDefaultController<Uint8Array>;
+  // The continuations of the read run in the scopes the pull entered, as
+  // `InContext::poll_frame` enters the span and the context before it polls.
+  const frame = (read: ReadableStreamReadResult<Uint8Array>): void => {
+    if (cancelled) return;
+    if (read.done) {
+      line.status = status;
+      controller.close();
+      dropOnce();
+      return;
+    }
+    controller.enqueue(read.value);
+  };
+  const failed = (error: unknown): void => {
+    if (cancelled) return;
+    line.status = status;
+    dropOnce();
+    controller.error(error);
+  };
 
   const stream = new ReadableStream<Uint8Array>({
-    pull: (controller) =>
-      requestScope.run(scope, async () => {
-        let frame: ReadableStreamReadResult<Uint8Array>;
-        try {
-          frame = await reader.read();
-        } catch (error) {
-          line.status = status;
-          dropOnce();
-          controller.error(error);
-          return;
-        }
-        if (frame.done) {
-          line.status = status;
-          controller.close();
-          dropOnce();
-          return;
-        }
-        controller.enqueue(frame.value);
-      }),
-    cancel: (reason) =>
-      requestScope.run(scope, async () => {
+    start: (given) => {
+      controller = given;
+    },
+    // The read's promise is the pull's, so the stream waits for its frame
+    // before it pulls again — the only promise on the path, with no `async`
+    // wrapper or extra microtask layer between the pull and the frame.
+    pull: () =>
+      requestScope.run(scope, () => requestContext.run(state, () => reader.read().then(frame, failed))),
+    cancel: (reason) => {
+      cancelled = true;
+      requestScope.run(scope, () => requestContext.run(state, () => {
         dropOnce();
-        await reader.cancel(reason).catch(() => {});
-      }),
+        void reader.cancel(reason).catch(() => {});
+      }));
+    },
   });
   return new Response(stream, {
     status: response.status,

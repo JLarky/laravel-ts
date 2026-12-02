@@ -8,6 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Application, Routing, type AppConfig } from "../src/foundation/index.ts";
+import { json } from "../src/http/index.ts";
 import { buildSubscriber, loggingFromEnv, type LineWriter } from "../src/foundation/logging.ts";
 import {
   addContextValue,
@@ -221,6 +222,39 @@ test("a body the client drops keeps the 499 status, as RequestLine's default doe
       lines[0],
       / DEBUG request\{id=[0-9a-f]{32} method=GET path=\/api\/v1\/slow-body route="\/api\/v1\/slow-body"\}: laravel::request: status=499 duration_ms=[\d.]+ GET \/api\/v1\/slow-body 499 [\d.]+ms$/,
     );
+  } finally {
+    restore();
+  }
+});
+
+test("a complete-buffer body records its line at hand-over; a streamed body when it ends", async () => {
+  const lines: string[] = [];
+  const restore = captureLogs({ LOG_LEVEL: "debug" }, lines);
+  try {
+    const routing = new Routing()
+      .api((route) => {
+        route.get("/tagged", () => json({ ok: true }));
+        route.get("/untagged", () => new Response(new Uint8Array(64)));
+      })
+      .apiPrefix("/api/v1");
+    const handle = new Application(config, routing.build()).handle;
+
+    // `json()` hands the kernel a body it owns whole, so the line is recorded when the
+    // response is handed over — nothing is left to read or re-enter.
+    const tagged = await handle(request("/api/v1/tagged"));
+    assert.match(
+      lines.find((line) => line.includes("GET /api/v1/tagged 200"))!,
+      /status=200 duration_ms=[\d.]+ GET \/api\/v1\/tagged 200 [\d.]+ms$/,
+    );
+    await tagged.text();
+
+    // A body the kernel doesn't know to be whole is adapted: the line waits for the body.
+    lines.length = 0;
+    const untagged = await handle(request("/api/v1/untagged"));
+    assert.equal(lines.length, 0, "the body has not ended, so the line is not written yet");
+    await untagged.text();
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], / GET \/api\/v1\/untagged 200 [\d.]+ms$/);
   } finally {
     restore();
   }

@@ -57,6 +57,11 @@ export interface Subscriber {
   onSpanCreated(span: Span): void;
   onSpanRecord(span: Span, name: string, value: FieldValue): void;
   onEvent(event: LogEvent): void;
+  /**
+   * Would any channel take an event at this level and target? This is `tracing`'s callsite
+   * interest, which a disabled `tracing::debug!` checks before it builds its fields and message.
+   */
+  eventEnabled(level: Level, target: string): boolean;
 }
 
 let subscriber: Subscriber | undefined;
@@ -130,6 +135,15 @@ export function addContextValue(key: string, value: unknown): void {
 /** Emit an event to the installed subscriber, as `tracing`'s macros do. */
 export function emitEvent(level: Level, target: string, fields: Array<[string, FieldValue]>, message: string): void {
   subscriber?.onEvent({ level, target, fields, message });
+}
+
+/**
+ * Whether a channel would take an event at this level and target — `tracing`'s callsite
+ * check, which a disabled macro uses to skip building its fields and message. With no
+ * subscriber installed, nothing is taken.
+ */
+export function eventEnabled(level: Level, target: string): boolean {
+  return subscriber?.eventEnabled(level, target) ?? false;
 }
 
 /** An HTTP method as OpenTelemetry's semantic conventions record it (`telemetry.rs::http_method`). */

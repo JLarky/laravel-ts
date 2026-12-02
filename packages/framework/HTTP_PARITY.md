@@ -5,70 +5,86 @@ The default `api` group is empty in `laravel-rust-http/src/defaults.rs`.
 benchmark sets `/api/v1` for the two chirp routes and registers `/up` as a
 regular GET. `/up` therefore runs the globals, including host validation.
 
-## Middleware and kernel
+Rust builds the stack once at boot and runs it on every request
+(`MiddlewareConfig` in `defaults.rs`, applied by `kernel.rs` and
+`MiddlewareGroup::apply_to_router`). The TypeScript port does the same: the
+kernel and the global group are constructed once, and each request only walks
+`handle` on what was built.
 
-| Rust layer | Result | Behavior for this slice |
+## The kernel, before the global group (outermost)
+
+`foundation/kernel.ts` is the port of `foundation/kernel.rs::handle` — the
+outermost layer, around the middleware stack, as Rust's kernel wraps the router
+the global group was applied to. Per request, in Rust's order:
+
+| Rust step | TS | Behavior for this slice |
 | --- | --- | --- |
-| `SecurityHeaders` | Ported | Adds `X-Frame-Options: SAMEORIGIN` and `X-Content-Type-Options: nosniff` to all responses, including errors. Existing response values win. |
-| `TrustHosts` | Ported | Outside `local` and `testing`, accepts the `APP_URL` host and its subdomains. `APP_URL` defaults to `http://localhost`. Rejection is a 400 with JSON message `Bad request.` when negotiated. |
-| `HandleCors` | Ported | Default scope is `api/*`, independent of the routing prefix. Emits `Access-Control-Allow-Origin: *` and varies on `Access-Control-Request-Method` and `Access-Control-Request-Headers` (tower-http's vary for mirrored methods/headers; the wildcard origin is constant, so no `origin` vary). An OPTIONS preflight with an access-control request method gets an empty 200 and mirrors the requested method and headers. Plain OPTIONS reaches routing. |
-| `SpoofMethods` | Skipped | The benchmark uses GET. The app has no PUT, PATCH, or DELETE targets for POST overrides. POST form parsing and validation are outside the slice. |
-| `TrimStrings` | Skipped | The chirp handlers and model binding do not read the parsed body input this middleware transforms. |
-| `ConvertEmptyStringsToNull` | Skipped | The chirp handlers and model binding do not read parsed body input. |
-| `EncryptCookies`, `StartSession`, `PreventRequestForgery` | Skipped | These are the default `web` group. Neither the chirp routes nor `/up` use it. |
-| Throttling, cache headers, auth middleware, `PreventStaleDatabaseReads` | Skipped | They are opt-in and the app registers none of them. |
-| `TrustProxies` | Ported for direct serving | The default outside Laravel Cloud strips `Forwarded` and the five `X-Forwarded-*` headers recognized by Rust. Cloud and configurable trusted-proxy behavior are outside the slice. |
-| Request ID | Ported | Returns `X-Request-Id` on every response. Keeps valid incoming IDs of 1–128 ASCII letters, digits, or `-_.:`. Otherwise generates 32 lowercase hex digits. An explicit response ID wins. |
-| Trailing-slash normalization | Ported | Trims route path slashes before matching and keeps the query string. Rust's public-directory exception is skipped with static file serving. |
-| `LimitBody`, `LimitUploads` | Ported for declared lengths | Matched routes reject a declared body over 2 MiB, or 16 MiB for multipart, with 413 and JSON message `The POST data is too large.` when negotiated. Streaming read limits and multipart parsing are skipped because these GET handlers never read a request body. |
-| `Timeout` | Ported for responses | A 30-second deadline covers binding and the handler. A timed-out production API response is 503 with `{"message":"Server Error"}`. Promises may continue after the deadline unless the underlying operation stops. |
-| Kernel boot hooks, shutdown, reload, assets and file serving | Skipped | The benchmark runs a single process and exercises JSON handlers and a regular `/up` route. Transport headers come from the runtime. Gzip is handled by the benchmark's serving infrastructure. The kernel's span, telemetry, and logging layer **is** ported — see "Kernel and telemetry" below. |
+| `TrustProxies` (`kernel.rs:88`) | `TrustProxies.apply` | The default outside Laravel Cloud strips `Forwarded` and the five `X-Forwarded-*` headers. The Fetch request has no TCP peer, so the configurable networks and the Laravel Cloud "trust everyone" mode are outside the slice. |
+| `trim_trailing_slashes` (`kernel.rs:89`) | `trimTrailingSlashes` | Trims the path before matching and keeps the query string, before the span records the path. Rust's `public/` directory exception is skipped with static file serving. |
+| One URL parse (`kernel.rs:96`) | `new URL(request.url)` | Parsed once, before the middleware runs; every consumer reads the parts from the request state (`pathname`, `origin`, `query`), as Rust's `Uri` is parsed once by the transport. |
+| `RequestId::of` (`kernel.rs:98`) | `requestIdOf` | Computed once here and reused: the state carries it, and the response gets `X-Request-Id` at `kernel.rs:156` unless it already has one. Keeps valid incoming IDs of 1–128 ASCII letters, digits, or `-_.:`; otherwise 32 lowercase hex digits. |
+| `origin` (`kernel.rs:101`) | `requestOrigin` | `X-Forwarded-Proto`/`X-Forwarded-Host` first (first comma-separated value, validated), then the `Host` header, then the URL, then `localhost` — and since `TrustProxies` strips the forwarded headers by default, the `Host` header decides in practice, as in Rust. `TrustHosts` and the paginator read this one origin. |
+| `request_span` (`kernel.rs:187`) | `requestSpan` | `info_span!("request")` on `laravel::request` with `id` (`%`), `method` (`%`), `path` (`%`), `route` (Empty), `otel.name`, `otel.kind`, `otel.status_code` (Empty), `http.request.method`, `http.request.method_original`, `http.route` (Empty), `http.response.status_code` (Empty), `url.path` (`%`), `url.scheme`. Held per request in an `AsyncLocalStorage` scope (`foundation/telemetry.ts`). |
+| Request `Context` scope (`kernel.rs:119, 138`) | `requestScope` + `requestContext` | The per-request scopes hold the span, the request ID, the `Cloud-Request-ID` header, and the `context::add` values that lines carry. The container/services parts of `Context` are the existing TS seams and stay as they were. |
+| `RequestLine` + `Drop` (`kernel.rs:223-267`) | `RequestLine` | `started`, the `quiet` flag (`!env.is_local()`), status defaulting to `499`, and the `{method} {path} {status} {elapsed}` line at debug outside local / info in local, with `status` and `duration_ms` fields, written when the request ends. A disabled callsite builds no message: `duration_ms` is computed as Rust's `Drop` does, but the elapsed label and the message exist only when a channel would take the line. |
+| `Logged` body wrapper (`kernel.rs:271-307`) | `logged` | See "The response body" below. |
+| Health check / reload stream spans (`kernel.rs:103-113`) | — | Skipped. The app registers `/up` as a regular route and has no reload stream, so every request gets a span. |
+| Shutdown cut-off (`kernel.rs:137-153`), `RecordRoot` | — | Skipped. The TS runtime serves until the process stops; `RecordRoot` is only for the testing layer and Laravel Cloud. |
 
-## Kernel and telemetry
+## Global middleware, in Rust's order (first wraps the rest)
 
-The per-request kernel (`foundation/kernel.rs`), the tracing targets and helpers
-(`laravel-core`'s `foundation/telemetry.rs`), and the logging channels
-(`foundation/logging.rs` + `config/logging.rs` from `laravel-rust-core`) now run on
-every request, wrapped around `httpHandler` at the outermost entry
-(`foundation/index.ts`), as Rust's kernel wraps the router.
+`http/middleware.ts` builds the stack once at boot and each request walks it
+over the request state, as `MiddlewareGroup::apply_to_router` wraps the router
+once.
 
-| Rust piece | Result | Notes |
+| Rust layer | TS | Behavior for this slice |
 | --- | --- | --- |
-| `request_span` (kernel.rs:187) | Ported | `info_span!("request")` on `laravel::request` with `id` (`%`), `method` (`%`), `path` (`%`), `route` (Empty), `otel.name`, `otel.kind`, `otel.status_code` (Empty), `http.request.method`, `http.request.method_original`, `http.route` (Empty), `http.response.status_code` (Empty), `url.path` (`%`), `url.scheme`. Held per request in an `AsyncLocalStorage` scope (`foundation/telemetry.ts`). |
-| Request `Context` scope (kernel.rs:119, 138) | Ported minimally | The per-request scope holds the span, the request ID, the `Cloud-Request-ID` header, and the `context::add` values that lines carry. The container/services parts of `Context` are the existing TS seams and stay as they were. |
-| `RequestLine` + `Drop` (kernel.rs:223-267) | Ported | `started`, the `quiet` flag (`!env.is_local()`), status defaulting to `499`, and the `{method} {path} {status} {elapsed}` line at debug outside local / info in local, with `status` and `duration_ms` fields, written when the request ends. |
-| `Logged` body wrapper (kernel.rs:271-307) | Ported | The response body is wrapped so the line is written when the body ends or fails (recording the response's status first); a dropped unread body keeps `499`. Null bodies record the status immediately. |
-| `InContext::wrap` (context/body.rs) | Ported | The wrapped body re-enters the request's scope on every pull, as Rust's `poll_frame` enters the span and context. |
-| Route recording (routing/table.rs:795) | Ported | The router records `route` and `http.route` on the span after a path match, before the method check, so 405s on matched paths carry the route. |
-| Status recording + 5xx failure (kernel.rs:170-177) | Ported | `http.response.status_code` after the handler; a 5xx calls `telemetry::fail` with `Summary::server_status` (the reason phrase), which without the `opentelemetry` feature records only `otel.status_code`. The error a handled 5xx reported is not visible at this layer in the TS port, so the summary is always the status's, never the error's. |
-| `http_method`, `duration_ms`, `Summary`, `fail`, `server_status` (telemetry.rs) | Ported | In `foundation/telemetry.ts`. `fail` matches the no-`opentelemetry` build exactly: it records `otel.status_code = "error"` and nothing else. |
-| Channel/level config (`config/logging.rs`) | Ported | `RUST_LOG` over `LOG_LEVEL` (default `info`), `LOG_FORMAT` (`text`/`json`), `LOG_CHANNEL` (default `stderr`; `stdout`, `daily` with per-channel `LOG_STDERR_LEVEL`/`LOG_STDOUT_LEVEL`/`LOG_DAILY_LEVEL`/`LOG_LARAVEL_CLOUD_SOCKET_LEVEL`), `LOG_DAILY_DAYS` (default 14), syslog aliases (`notice`/`warning`/`critical`…), validation of bare words, and the duplicate-destination check. |
-| Work-span retention filter (logging.rs:275-300) | Ported | Work spans (`request`, `command`, `job`, `scheduled_task`, `tick`, `workflow`/`step`) are retained at every channel level, so a warning-only channel still formats and keeps the span's fields; operation spans (`laravel::db`, `cache`, `redis`, `mail`, `sms`, `untraced`) are never recorded; events below the level are dropped. `EnvFilter` is reduced to prefix-matched `target=level` directives plus a global level, which is exact for bare levels like the benchmark's. |
-| fmt layer span-field formatting (logging.rs:417-476) | Ported | Fields are formatted per channel at span creation (DefaultVisitor semantics: `%` Display values bare, strings Rust-`{:?}`-quoted, Empty fields invisible) and fields recorded later are appended once per channel. |
-| Text line format (`WithContext` over `fmt::format()`) | Ported | `{ts} {LEVEL:>5} {span}{fields}: {target}: {fields} {context values}` with the 6-digit UTC timestamp, and `context::add` values appended as `key=value` (keys quoted when not field-name characters). Byte-for-byte with Rust when stderr is not a terminal. |
-| JSON line format (`JsonLine`, logging.rs:514-727) | Ported | `time`/`level`/`message`/`target`, the work span as `request` (with `cloud_request_id` from the header), other spans under `spans`, event fields under `fields`, context values under `context`, and the `laravel::errors` `error` object mapping. |
-| `init_logging` (logging.rs:162) | Ported | `Application.runCli` installs the logger from the environment for every command. The `LogGuard`'s only job here is uninstalling (writes are synchronous). |
-| `RequestId::of` in the kernel (kernel.rs:98) | Ported | The kernel computes the ID once (`http/request-id.ts`) and the request-id middleware reuses it — the one-line hook in `http/middleware.ts` — instead of computing it twice. |
-| Health check / reload stream spans (kernel.rs:103-113, 132-135) | Skipped | The app registers `/up` as a regular route and has no reload stream, so every request gets a span and the health special-case never triggers. |
-| Shutdown cut-off (kernel.rs:137-153) | Skipped | The TS runtime serves until the process stops; there is no graceful-shutdown cut-off that answers 503. |
-| `RecordRoot` (kernel.rs:115, 309) | Skipped | Only the testing layer and Laravel Cloud use it. |
-| `errors::report` / Sentry / OpenTelemetry export | Skipped | The benchmark build enables only `database-mysql` (see `laravel-rust/Cargo.toml`), so `opentelemetry`, tracing propagation, and Sentry paths are compiled out of Rust too. The error reporter's `laravel::errors` lines and the console dedup check (`console_rendered`) are outside this slice. |
-| ANSI colours, `use_ansi`, `NO_COLOR`/`FORCE_COLOR` | Skipped | The benchmark pipes stderr, so Rust writes plain lines too; the formatter emits exactly the non-ANSI bytes. |
-| Local short request line (logging.rs:336-415) | Skipped | `lean_requests` applies only to local terminal output and needs the console theme's colours. |
-| Laravel Cloud socket writer | Skipped | The channel parses and is accepted in `LOG_CHANNEL` but writes nowhere, since the slice has no Cloud socket. |
-| Daily-file pruning (`max_log_files`) | Skipped | The `daily` channel writes `storage/logs/laravel.Y-M-D.log`; it doesn't prune old files. |
+| `SecurityHeaders` | `SecurityHeaders` | Adds `X-Frame-Options: SAMEORIGIN` and `X-Content-Type-Options: nosniff` on the way out, including errors from later middleware. Existing response values win. |
+| `TrustHosts` | `TrustHosts` | Outside `local` and `testing`, the host of the request origin must be the `APP_URL` host or a subdomain. `APP_URL` defaults to `http://localhost`. The host is still derived when the environment skips the check, from the origin the kernel computed. Rejection is 400 `"Bad request."` when negotiated. |
+| `HandleCors` | `HandleCors` | Default scope is `api/*` (`str::resembles`), independent of the routing prefix. Emits `Access-Control-Allow-Origin: *` and varies on `Access-Control-Request-Method` and `Access-Control-Request-Headers` (tower-http's vary for mirrored methods/headers; the wildcard origin is constant, so no `origin` vary). An OPTIONS preflight with an access-control request method is an empty 200 and mirrors the requested method and headers. Plain OPTIONS reaches routing. |
+| `SpoofMethods` | `SpoofMethods` | Only `POST` is inspected; a GET does not read the body or the content type. Override order is `X-HTTP-Method-Override`, then a multipart `_method` field before the first file, then a urlencoded body with a `Content-Length` within 2 MiB, then the `_method` query. Only `PUT`, `PATCH`, and `DELETE` stick. Multipart peek buffers the body only when `Content-Length` is present and at most 64 KiB; Rust streams that prefix without a length. No benchmark route accepts the spoofed methods. |
+| `TrimStrings` | `TrimStrings` | Registers an input transform (one function per middleware value, built at boot, as Rust registers its fn item) and applies it to input already loaded. It does not read the body. On a GET the map is empty, so the transform is a no-op that still runs. Passwords and `except` paths are kept. `publish_form_input` (session flash) is omitted; this slice has no session. |
+| `ConvertEmptyStringsToNull` | `ConvertEmptyStringsToNull` | Same shape as `TrimStrings`, after it, so whitespace-only strings become `null` once trimmed. A GET still registers the transform. |
 
-What Rust prints at `LOG_LEVEL=warning` (read from the code, not guessed): work
-spans are retained by every channel but nothing is *written* at span creation;
-the request line is a debug event in production (`!is_local()`) and is dropped by
-the warning filter; no other event fires on a 200/404 path. So stderr stays empty
-for normal traffic — and empty at `info` too. The TS port prints the same
-nothing, and a warning inside a request prints with the same span prefix
-(`request{id=… method=GET path=/api/v1/chirps route="/api/v1/chirps{…}"}`).
+Groups and route middleware:
 
+| Rust layer | TS | Behavior for this slice |
+| --- | --- | --- |
+| `api` group | `apiMiddleware` | Empty, as in `defaults.rs`. API routes compile no group middleware. |
+| `EncryptCookies`, `StartSession`, `PreventRequestForgery` | `webMiddleware` | Present and unused: `routes()` is group-less (Rust's `Routing::routes`) and `api()` doesn't use `web`, so chirper never calls it. Cookie encryption, session storage, and CSRF verification are outside the slice. |
+| `ValidateSignature`, `Throttle`, `CacheHeaders`, auth middleware, `PreventStaleDatabaseReads` | — | Skipped. Opt-in; the app registers none of them. |
+| `LimitBody`, `LimitUploads` | `LimitBody`, `LimitUploads` | Not running middleware. After a route matches, a declared body over 2 MiB (or the route's own limit), or 16 MiB for multipart, is 413 `"The POST data is too large."` when negotiated. Streaming reads and multipart parsing are skipped; these handlers never read a body. |
+| `Timeout` | `Timeout` | The default 30s wraps binding and the handler, inside route middleware, as `limits.rs::Enforce` does. A timed-out production response is 503 with `{"message":"Server Error"}`. The handler promise is not cancelled (Rust drops the future), and the JS cost is a runtime-specific one: a `setTimeout` timer plus a `Promise.race` per request, where Rust parks one `tokio::time::timeout` entry. |
 
+## Routing
 
-`routing/table.rs` records the matched route before handler execution.
+`routing/dispatch.rs` walks the table through the `matchit` radix tree
+(`dispatch.rs:47`, built from the paths `routing/table.rs` records). The TS
+router dispatches through a ported radix matcher (`http/matchit.ts`) with
+matchit's semantics for the patterns this slice registers — static segments
+and `{param}` segments — including the priority: a static segment wins over a
+parameter at the same position, and a static branch that dead-ends backtracks
+into the parameter branch. A second registration of a path, or a parameter
+name that conflicts with one already at a position, throws at registration,
+as `matchit::Router::insert` does.
+
+`HEAD` selects the `GET` handler. A path match with any other method is 405
+with `Allow: GET,HEAD` — no space: axum's method router joins with a bare
+comma and the golden fixtures captured from the real Rust app show that
+spelling, so the fixtures win. A plain `OPTIONS` on a matched path is 200 with
+the same `Allow`. Neither runs the route's own layers, so neither records a
+route — those answers come from the method router, outside
+`route_layer(WithCurrentRoute)`.
+
+`routing/table.rs` `WithCurrentRoute` records the matched route before route
+middleware, model binding, and the handler — after its parameters decode
+(invalid encoding is 404 and is not recorded). One place does this in the TS
+port: the router sets `state.route`, which `currentRoute()` returns, and
+records the same pattern on the request's span as `route` and `http.route`,
+so a 405 on a matched path, which is chosen before it, carries no route. A 413
+for a matched route is recorded first, as `check_length` runs inside the
+route's layer. `pattern` is `CurrentRoute::uri`.
+
 `routing/request.rs` forces JSON for matched API handlers, including failed
 model lookups. A resolver receives the decoded parameter string and returning
 null yields 404 with `{"message":"Not Found"}`. Unexpected handler or database
@@ -79,37 +95,110 @@ Explicit HTTP errors can carry a public message. `json(value)` uses
 Unmatched paths, method mismatches, and global rejections negotiate JSON from
 the request headers. A bare path under `/api/v1` does not make an unmatched
 request an API route. Clients can send `Accept: application/json` for the JSON
-404. Wrong methods get 405 with `Allow: GET,HEAD`. HEAD uses the GET handler
-and omits the body. Production JSON uses `Content-Type: application/json`.
-The fallback HTML is `errors::page::simple` ported byte for byte (see
-`src/http/error-page.ts`, which embeds `laravel-rust-http`'s `errors/page.css`
-verbatim and escapes through `html::escape`). Rust's debug diagnostics page
-is outside the slice.
+404. Production JSON uses `Content-Type: application/json`. The fallback HTML
+is `errors::page::simple` ported byte for byte (see `src/http/error-page.ts`,
+which embeds `laravel-rust-http`'s `errors/page.css` verbatim and escapes
+through `html::escape`). Rust's debug diagnostics page is outside the slice.
+
+## The response body
+
+`kernel.rs:147` wraps every response body in `InContext`, and `kernel.rs:183`
+wraps that in `Logged`, which writes the request's line when the body ends or
+fails, recording the response's status first; a body dropped unread keeps the
+line's `499`. The TS kernel wraps every body too (`foundation/kernel.ts`
+`logged`), and re-enters both request scopes — the span's and the request
+context's — on every pull, as `InContext::poll_frame` enters the span and the
+context (`context/body.rs:49-51`):
+
+- A body the runtime hands over whole — `json()` and the error pages build
+  theirs from one in-memory buffer, marked with `COMPLETE_BODY` — ends at
+  hand-over, so the line is recorded on the spot without a stream adapter.
+  Polling Rust's `Full` body only ever yields the buffer it already holds;
+  there is nothing left to poll or to re-enter a context for.
+- Every other body is adapted with the thinnest faithful adapter: one
+  `ReadableStream` per response whose pull forwards one frame of the original
+  body inside the request's scopes. The read's promise is the pull's own, so
+  the stream waits for its frame before pulling again — no `async` wrapper, no
+  extra microtask layer, no per-pull closures.
+- A `HEAD` response's wrapped body is cancelled and dropped unread, as hyper
+  drops it without polling: the line keeps the `499` a dropped body keeps, and
+  the response the runtime sends carries no body.
+- Null bodies record the status immediately, as Rust's empty body is
+  `is_end_stream` the moment it is dropped.
+
+Two adapter gaps, both invisible on the benchmark path: a body that is neither
+read nor cancelled keeps its line unwritten (JS has no `Drop` for the
+response the caller abandons — the serving adapters always read or end the
+body), and the `content-length: 0` on empty non-204/304 responses is framing
+the Fetch adapters add, where hyper adds it below the kernel.
+
+## Kernel and telemetry
+
+The tracing targets and helpers (`laravel-core`'s
+`foundation/telemetry.rs`) and the logging channels (`foundation/logging.rs`
++ `config/logging.rs` from `laravel-rust-core`) run on every request, inside
+the kernel's scope.
+
+| Rust piece | Result | Notes |
+| --- | --- | --- |
+| `request_span` (kernel.rs:187) | Ported | Field set as in the kernel table above. Held per request in an `AsyncLocalStorage` scope (`foundation/telemetry.ts`). |
+| Request `Context` scope (kernel.rs:119, 138) | Ported minimally | The per-request scope holds the span, the request ID, the `Cloud-Request-ID` header, and the `context::add` values that lines carry. The container/services parts of `Context` are the existing TS seams and stay as they were. |
+| `RequestLine` + `Drop` (kernel.rs:223-267) | Ported | `started`, the `quiet` flag (`!env.is_local()`), status defaulting to `499`, and the `{method} {path} {status} {elapsed}` line at debug outside local / info in local, with `status` and `duration_ms` fields, written when the request ends. |
+| Route recording (routing/table.rs:795) | Ported | The router records `route` and `http.route` on the span after the path matches and its parameters decode, before route middleware, so 405s on matched paths carry no route and 413s do. |
+| Status recording + 5xx failure (kernel.rs:170-177) | Ported | `http.response.status_code` after the handler; a 5xx calls `telemetry::fail` with `Summary::server_status` (the reason phrase), which without the `opentelemetry` feature records only `otel.status_code`. The error a handled 5xx reported is not visible at this layer in the TS port, so the summary is always the status's, never the error's. |
+| `http_method`, `duration_ms`, `Summary`, `fail`, `server_status` (telemetry.rs) | Ported | In `foundation/telemetry.ts`. `fail` matches the no-`opentelemetry` build exactly: it records `otel.status_code = "error"` and nothing else. |
+| Channel/level config (`config/logging.rs`) | Ported | `RUST_LOG` over `LOG_LEVEL` (default `info`), `LOG_FORMAT` (`text`/`json`), `LOG_CHANNEL` (default `stderr`; `stdout`, `daily` with per-channel `LOG_STDERR_LEVEL`/`LOG_STDOUT_LEVEL`/`LOG_DAILY_LEVEL`/`LOG_LARAVEL_CLOUD_SOCKET_LEVEL`), `LOG_DAILY_DAYS` (default 14), syslog aliases (`notice`/`warning`/`critical`…), validation of bare words, and the duplicate-destination check. |
+| Work-span retention filter (logging.rs:275-300) | Ported | Work spans (`request`, `command`, `job`, `scheduled_task`, `tick`, `workflow`/`step`) are retained at every channel level, so a warning-only channel still formats and keeps the span's fields; operation spans (`laravel::db`, `cache`, `redis`, `mail`, `sms`, `untraced`) are never recorded; events below the level are dropped. `EnvFilter` is reduced to prefix-matched `target=level` directives plus a global level, which is exact for bare levels like the benchmark's. |
+| fmt layer span-field formatting (logging.rs:417-476) | Ported | Fields are formatted per channel at span creation (DefaultVisitor semantics: `%` Display values bare, strings Rust-`{:?}`-quoted, Empty fields invisible) and fields recorded later are appended once per channel. |
+| Text line format (`WithContext` over `fmt::format()`) | Ported | `{ts} {LEVEL:>5} {span}{fields}: {target}: {fields} {context values}` with the 6-digit UTC timestamp, and `context::add` values appended as `key=value` (keys quoted when not field-name characters). Byte-for-byte with Rust when stderr is not a terminal. |
+| JSON line format (`JsonLine`, logging.rs:514-727) | Ported | `time`/`level`/`message`/`target`, the work span as `request` (with `cloud_request_id` from the header), other spans under `spans`, event fields under `fields`, context values under `context`, and the `laravel::errors` `error` object mapping. |
+| Disabled-callsite laziness (kernel.rs:245-250, logging.rs' filter) | Ported | The request line's elapsed label and message are built only when a channel would take the event, as a disabled `tracing::debug!` callsite builds neither. `duration_ms` is still computed eagerly, as Rust's `Drop` computes it before the macro. |
+| `init_logging` (logging.rs:162) | Ported | `Application.runCli` installs the logger from the environment for every command. The `LogGuard`'s only job here is uninstalling (writes are synchronous). |
+| `errors::report` / Sentry / OpenTelemetry export | Skipped | The benchmark build enables only `database-mysql` (see `laravel-rust/Cargo.toml`), so `opentelemetry`, tracing propagation, and Sentry paths are compiled out of Rust too. The error reporter's `laravel::errors` lines and the console dedup check (`console_rendered`) are outside this slice. |
+| ANSI colours, `use_ansi`, `NO_COLOR`/`FORCE_COLOR` | Skipped | The benchmark pipes stderr, so Rust writes plain lines too; the formatter emits exactly the non-ANSI bytes. |
+| Local short request line (logging.rs:336-415) | Skipped | `lean_requests` applies only to local terminal output and needs the console theme's colours. |
+| Laravel Cloud socket writer | Skipped | The channel parses and is accepted in `LOG_CHANNEL` but writes nowhere, since the slice has no Cloud socket. |
+| Daily-file pruning (`max_log_files`) | Skipped | The `daily` channel writes `storage/logs/laravel.Y-M-D.log`; it doesn't prune old files. |
+
+What Rust prints at `LOG_LEVEL=warning` (read from the code, not guessed): work
+spans are retained by every channel but nothing is *written* at span creation;
+the request line is a debug event in production (`!is_local()`) and is dropped
+by the warning filter; no other event fires on a 200/404 path. So stderr stays
+empty for normal traffic — and empty at `info` too. The TS port prints the same
+nothing, and a warning inside a request prints with the same span prefix
+(`request{id=… method=GET path=/api/v1/chirps route="/api/v1/chirps{…}"}`).
 
 ## Request context and database integration
 
 `currentRequest()` from `@laravel-ts/framework/http` returns the active Fetch
 `Request` during binding and handler execution, or `undefined` outside a
-request. Node, Bun and Deno use `node:async_hooks` AsyncLocalStorage. The URL
-includes the request origin, normalized path, and query.
+request. Node, Bun and Deno use `node:async_hooks` AsyncLocalStorage. The
+kernel parses the request's URL once and the state carries the normalized
+path, the origin, and the raw query.
 
 ```ts
-import { currentRequest } from "@laravel-ts/framework/http";
+import { currentRequest, currentRoute } from "@laravel-ts/framework/http";
 
 const request = currentRequest();
 const url = request && new URL(request.url);
 const page = url?.searchParams.get("page");
+
+// `http.route` — undefined until a route has matched.
+const pattern = currentRoute()?.pattern;
 ```
 
-Foundation passes the origin, path and raw query to the DB paginator through
-`setRequestContextResolver`, calling it once at boot. The origin comes from
-`requestOrigin` (`request.rs::origin`): `X-Forwarded-Proto`/`X-Forwarded-Host`
-first (first comma-separated value, validated), then the `Host` header, then
-the URL, then `localhost` — and since `TrustProxies` strips the forwarded
-headers by default, the `Host` header decides in practice, as in Rust. The CLI
-configures W2's DB facade from the merged `DB_*` and `DATABASE_URL` values.
-`migrate [--force]` invokes the DB package's `runMigrations` and closes the
-pool. In production, `--force` bypasses the interactive confirmation.
+Foundation hands the origin, path and query to the DB paginator through
+`setRequestContextResolver`, which reads them off the request state — the
+parts of the kernel's single URL parse, as Rust's paginator reads
+`request.origin()` and `request.path()` off the request's own `Uri`. The
+origin comes from `requestOrigin` (`request.rs::origin`):
+`X-Forwarded-Proto`/`X-Forwarded-Host` first (first comma-separated value,
+validated), then the `Host` header, then the URL, then `localhost` — and since
+`TrustProxies` strips the forwarded headers by default, the `Host` header
+decides in practice, as in Rust. The CLI configures W2's DB facade from the
+merged `DB_*` and `DATABASE_URL` values. `migrate [--force]` invokes the DB
+package's `runMigrations` and closes the pool. In production, `--force`
+bypasses the interactive confirmation.
 
 ## Verification
 
@@ -119,11 +208,13 @@ Run from `laravel-ts/` after adding `~/.local/share/mise/shims` to `PATH`.
 npm ci
 npm run typecheck
 npm test
-bun test packages/framework/src/http/http.test.ts
-deno test --no-check --node-modules-dir=manual packages/framework/src/http/http.test.ts
-npm run test:db   # needs MySQL: docker compose -p ltsw2 -f packages/framework/docker-compose.test.yml up -d --wait
+bun test packages/framework/src/http/http.test.ts packages/framework/src/http/middleware.test.ts packages/framework/test/kernel.test.ts packages/framework/test/matchit.test.ts
+deno test --no-check --node-modules-dir=manual packages/framework/src/http/http.test.ts packages/framework/src/http/middleware.test.ts packages/framework/test/kernel.test.ts packages/framework/test/matchit.test.ts
+npm run test:db   # needs MySQL: docker compose -p ltsr3 -f packages/framework/docker-compose.test.yml up -d --wait
 ```
 
-The former `npm run smoke` (an in-memory chirp binding stub that bypassed the
-real db layer) was removed when W2's db landed; `conformance/run.ts` against a
-served app on each runtime is the replacement end-to-end check.
+`npm run test:db` runs every file in `packages/framework/test/` on Node, Bun
+and Deno; give it `DATABASE_URL` when the database is not on the compose
+file's port. `conformance/run.ts` against a served app on each runtime is the
+end-to-end check; the served app needs `APP_URL` set to its own origin, as the
+benchmark's apps sit behind an edge with `APP_URL=http://edge`.

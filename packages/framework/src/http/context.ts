@@ -1,11 +1,27 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { MatchedRoute, RequestState } from "./state.ts";
 
-export const requestContext = new AsyncLocalStorage<Request>();
+export const requestContext = new AsyncLocalStorage<RequestState>();
 
-/** The active request during routing, model binding, and handler execution. */
+/** The active Fetch request during routing, model binding, and handler execution. */
 export function currentRequest(): Request | undefined {
-  return requestContext.getStore();
+  return requestContext.getStore()?.fetch;
 }
+
+/**
+ * The route recorded for the active request (`routing/table.rs` `WithCurrentRoute`).
+ *
+ * `pattern` is the URI pattern the kernel request span records as `http.route`, for example
+ * `/api/v1/chirps/{chirp}`. It is set after the path matches and before route middleware, group
+ * middleware, model binding, and the handler — including when that matched route then returns
+ * 413. It stays unset for 404 and 405, which are chosen before a route is current, and outside
+ * a request.
+ */
+export function currentRoute(): MatchedRoute | undefined {
+  return requestContext.getStore()?.route;
+}
+
+export type { MatchedRoute };
 
 /** `request.rs::is_valid_host`: a host of `[A-Za-z0-9._-]` with an optional `:port` (or bracketed IPv6). */
 function isValidHost(value: string): boolean {
