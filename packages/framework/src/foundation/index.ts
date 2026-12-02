@@ -1,0 +1,135 @@
+import process from "node:process";
+import { createInterface } from "node:readline/promises";
+import { configFromEnv, db, detectDriver, runMigrations, setRequestContextResolver } from "../db/index.ts";
+import { currentRequest } from "../http/context.ts";
+import { httpHandler } from "../http/middleware.ts";
+import { Router } from "../http/router.ts";
+import { serve } from "../runtime/serve.ts";
+import { loadConfig, type AppConfig, type DatabaseEnv } from "./config.ts";
+
+export type { AppConfig, DatabaseEnv } from "./config.ts";
+
+type Migrations = Parameters<typeof runMigrations>[0];
+
+setRequestContextResolver(() => {
+  const request = currentRequest();
+  if (!request) return;
+  const url = new URL(request.url);
+  return { origin: url.origin, path: url.pathname, query: url.search.slice(1) };
+});
+
+type RouteFile = (router: Router) => void;
+
+export class Routing {
+  readonly #files: { register: RouteFile; api: boolean }[] = [];
+  #prefix = "/api";
+
+  api(register: RouteFile): this {
+    this.#files.push({ register, api: true });
+    return this;
+  }
+
+  apiPrefix(prefix: string): this {
+    this.#prefix = prefix;
+    return this;
+  }
+
+  routes(register: RouteFile): this {
+    this.#files.push({ register, api: false });
+    return this;
+  }
+
+  build(): Router {
+    const router = new Router();
+    for (const { register, api } of this.#files) {
+      register(new Router(api ? this.#prefix : "", api, router));
+    }
+    return router;
+  }
+}
+
+class ApplicationBuilder {
+  #migrations: Migrations | undefined;
+  #routeFiles: ((routing: Routing) => void)[] = [];
+
+  withMigrations(migrations: Migrations): this {
+    this.#migrations = migrations;
+    return this;
+  }
+
+  withRouting(register: (routing: Routing) => void): this {
+    this.#routeFiles.push(register);
+    return this;
+  }
+
+  create(): Application {
+    const config = loadConfig();
+    const routing = new Routing();
+    for (const register of this.#routeFiles) register(routing);
+    return new Application(config, routing.build(), this.#migrations);
+  }
+}
+
+export class Application {
+  readonly config: AppConfig;
+  readonly handle: (request: Request) => Promise<Response>;
+  readonly #migrations: Migrations | undefined;
+
+  static configure(): ApplicationBuilder {
+    return new ApplicationBuilder();
+  }
+
+  constructor(config: AppConfig, router: Router, migrations?: Migrations) {
+    this.config = config;
+    this.#migrations = migrations;
+    this.handle = httpHandler((request) => router.dispatch(request, config.debug), config);
+  }
+
+  async runCli(args = process.argv.slice(2)): Promise<void> {
+    const [command, ...flags] = args;
+    if (command === "serve" && flags.length === 0) {
+      this.#configureDatabase();
+      await serve(this.handle, this.config.host, this.config.port);
+      return;
+    }
+
+    const force = flags.length === 1 && flags[0] === "--force";
+    if (command === "migrate" && (flags.length === 0 || force)) {
+      if (!this.#migrations) throw new Error("No migrations were registered");
+      if (this.config.env === "production" && !force && !await confirmMigrations()) {
+        process.exitCode = 1;
+        return;
+      }
+      this.#configureDatabase();
+      try {
+        const options = {
+          force,
+          starting: (name: string) => console.log(`Migrating ${name}`),
+        };
+        await runMigrations(this.#migrations, options);
+      } finally {
+        await db.close();
+      }
+      return;
+    }
+
+    throw new Error("Usage: serve | migrate [--force]");
+  }
+
+  #configureDatabase(): void {
+    const env = this.config.database;
+    db.configure({ ...configFromEnv(env), driver: detectDriver(env) });
+  }
+}
+
+async function confirmMigrations(): Promise<boolean> {
+  if (!process.stdin.isTTY) throw new Error("Use migrate --force to run migrations in production without a prompt");
+  const input = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    console.warn("The application is in production.");
+    const answer = await input.question("Are you sure you want to run this command? [y/N] ");
+    return /^y(es)?$/i.test(answer.trim());
+  } finally {
+    input.close();
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "laravel-ts",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "node --test packages/framework/src/http/http.test.ts",
+    "typecheck": "tsc",
+    "smoke": "bash packages/framework/src/runtime/smoke.sh"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3"
+  }
+}

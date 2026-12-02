@@ -1,0 +1,11 @@
+{
+  "name": "@laravel-ts/framework",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./http": "./src/http/index.ts",
+    "./foundation": "./src/foundation/index.ts",
+    "./db": "./src/db/index.ts"
+  }
+}
