@@ -1,5 +1,10 @@
 import { requestContext } from "./context.ts";
-import { HttpError, renderError } from "./response.ts";
+import { compileMiddleware } from "./pipeline.ts";
+import { renderError } from "./response.ts";
+import { requestIdOf } from "./request-id.ts";
+import { globalMiddleware } from "./middleware/groups.ts";
+import { TrustProxies } from "./middleware/proxies.ts";
+import { NO_INPUT, rebuildRequest, type RequestState } from "./state.ts";
 
 export interface HttpOptions {
   env?: string;
@@ -7,84 +12,89 @@ export interface HttpOptions {
   url?: string;
 }
 
-const forwardedHeaders = [
-  "forwarded", "x-forwarded-for", "x-forwarded-host",
-  "x-forwarded-port", "x-forwarded-prefix", "x-forwarded-proto",
-];
-const corsVary = "access-control-request-method, access-control-request-headers";
-
+/**
+ * Kernel work that runs before global middleware (`foundation/kernel.rs` `handle`), then the
+ * global stack from `defaults.rs`. Both are built once here and reused for every request.
+ *
+ * Order, outer to inner:
+ * 1. `TrustProxies` strips `Forwarded` and `X-Forwarded-*` (default: trust nobody).
+ * 2. Trailing slashes are trimmed so routing sees `/users` for `/users/`. The public-directory
+ *    exception is skipped with static file serving.
+ * 3. `RequestId` is chosen and, after the stack returns, set on the response when the response
+ *    doesn't already have one.
+ * 4. Global middleware: `SecurityHeaders`, `TrustHosts`, `HandleCors`, `SpoofMethods`,
+ *    `TrimStrings`, `ConvertEmptyStringsToNull`.
+ * 5. `dispatch` (the route table). Route groups and route middleware run inside it.
+ *
+ * `HEAD` responses drop their body here. Rust's server does that below the kernel; Fetch leaves
+ * the GET body attached, so this adapter removes it without changing status or headers.
+ */
 export function httpHandler(
   dispatch: (request: Request) => Promise<Response>,
   { env = "production", debug = false, url = "http://localhost" }: HttpOptions,
 ): (request: Request) => Promise<Response> {
-  const appHost = new URL(url).hostname.toLowerCase();
+  const proxies = new TrustProxies();
+  const stack = globalMiddleware();
+  const run = compileMiddleware(stack.entries, async (state) => {
+    try {
+      return await dispatch(state.fetch);
+    } catch (error) {
+      return renderError(error, state.fetch, false, state.debug);
+    }
+  });
+
   return async (incoming) => {
-    const url = new URL(incoming.url);
-    const request = normalize(incoming, url);
-    const headers = request.headers;
-    const providedId = headers.get("x-request-id");
-    const id = providedId && /^[a-zA-Z0-9_.:-]{1,128}$/.test(providedId)
-      ? providedId
-      : crypto.randomUUID().replaceAll("-", "");
-    const host = url.hostname.toLowerCase();
-    const trusted = env === "local" || env === "testing" || host === appHost || host.endsWith(`.${appHost}`);
-    const cors = trusted && /^\/+api\//.test(url.pathname);
-    const requestedMethod = headers.get("access-control-request-method");
-    const preflight = cors && request.method === "OPTIONS" && requestedMethod !== null;
-
-    const response = await requestContext.run(request, async () => {
-      if (!trusted) {
-        return renderError(new HttpError(400, "Bad request."), request, false, debug);
-      }
-      if (preflight) return new Response(null);
-      try {
-        return await dispatch(request);
-      } catch (error) {
-        return renderError(error, request, false, debug);
-      }
-    });
-
-    const outgoing = new Headers(response.headers);
-    if (cors) {
-      outgoing.append("vary", corsVary);
-      outgoing.set("access-control-allow-origin", "*");
-    }
-    if (preflight) {
-      outgoing.set("access-control-allow-methods", requestedMethod);
-      const requestedHeaders = headers.get("access-control-request-headers");
-      if (requestedHeaders !== null) outgoing.set("access-control-allow-headers", requestedHeaders);
-    }
-    if (!outgoing.has("x-frame-options")) outgoing.set("x-frame-options", "SAMEORIGIN");
-    if (!outgoing.has("x-content-type-options")) outgoing.set("x-content-type-options", "nosniff");
-    if (!outgoing.has("x-request-id")) outgoing.set("x-request-id", id);
-
-    if (!response.body && !outgoing.has("content-length") && response.status !== 204 && response.status !== 304) {
-      outgoing.set("content-length", "0");
-    }
-    if (request.method === "HEAD") void response.body?.cancel().catch(() => {});
-    return new Response(request.method === "HEAD" ? null : response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: outgoing,
-    });
+    const state = prepare(incoming, proxies, env, url, debug);
+    const clientMethod = state.method;
+    const response = await requestContext.run(state, () => run(state));
+    return finalize(clientMethod, state.requestId, response);
   };
 }
 
-function normalize(request: Request, url: URL): Request {
-  const path = url.pathname.replace(/\/+$/, "") || "/";
-  if (path === url.pathname && !forwardedHeaders.some((name) => request.headers.has(name))) {
-    return request;
+function prepare(
+  incoming: Request,
+  proxies: TrustProxies,
+  env: string,
+  appUrl: string,
+  debug: boolean,
+): RequestState {
+  const stripped = proxies.apply(incoming);
+  const url = new URL(stripped.url);
+  const pathname = trimTrailingSlashes(url.pathname);
+  let fetch = stripped;
+  if (pathname !== url.pathname) {
+    url.pathname = pathname;
+    fetch = rebuildRequest(stripped, url, stripped.headers);
   }
-
-  url.pathname = path;
-  const headers = new Headers(request.headers);
-  for (const name of forwardedHeaders) headers.delete(name);
-  const init = {
-    method: request.method,
-    body: request.body,
-    signal: request.signal,
-    headers,
-    duplex: "half",
+  return {
+    fetch,
+    method: fetch.method,
+    pathname,
+    requestId: requestIdOf(fetch.headers),
+    input: NO_INPUT,
+    env,
+    appUrl,
+    debug,
   };
-  return new Request(url, init);
+}
+
+/** `kernel.rs` `trim_trailing_slashes`, without the `public/` directory exception. */
+function trimTrailingSlashes(pathname: string): string {
+  if (pathname.length <= 1 || !pathname.endsWith("/")) return pathname;
+  const trimmed = pathname.replace(/\/+$/, "");
+  return trimmed === "" ? "/" : trimmed;
+}
+
+function finalize(clientMethod: string, requestId: string, response: Response): Response {
+  if (!response.headers.has("x-request-id")) response.headers.set("x-request-id", requestId);
+  if (!response.body && !response.headers.has("content-length") && response.status !== 204 && response.status !== 304) {
+    response.headers.set("content-length", "0");
+  }
+  if (clientMethod !== "HEAD") return response;
+  void response.body?.cancel().catch(() => {});
+  return new Response(null, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
 }
