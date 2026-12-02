@@ -188,19 +188,38 @@ querying: the Rust route key is a typed integer, whereas MySQL would coerce `'1a
 * Driver: `DB_DRIVER=mysql2|bun`, else Bun → `Bun.SQL`, Node/Deno → `mysql2`.
 * mysql2 sessions get `SET time_zone = '+00:00'` (sqlx runs UTC too) and `dateStrings` so no JS `Date` is created.
 
+## Statement protocol
+
+sqlx prepares every statement and caches it per connection (`HasStatementCache` on the backend;
+`query.rs` fetches through that statement). Both TS drivers do the same for `query` and `execute`.
+`LIMIT`/`OFFSET` stay inlined as integer literals (`builder.ts`, matching `compile.rs`'s `limit_offset`),
+so a page's SQL text is stable and is one cached statement per connection, as in Rust.
+
+* **mysql2** (`drivers/mysql2.ts`): `execute()` sends `COM_STMT_PREPARE` / `COM_STMT_EXECUTE` and caches
+  the statement on the connection (`maxPreparedStatements`, default 16000). A repeated statement
+  increments `Com_stmt_execute` and not `Com_stmt_prepare`. mysql2 3.26 (the locked version) binds a
+  JavaScript number as `DOUBLE` unless the prepare response types that placeholder as an integer.
+  MySQL 8.4 types `WHERE id = ?` on a bigint column as `LONGLONG`, and mysql2's `integerHint` then
+  sends an integer. A `DOUBLE` in `LIMIT ?` is the case MySQL rejects, which is why limits stay
+  literals. `dateStrings` applies to the binary protocol, so `datetime(6)` still arrives as text
+  (`2026-02-03 04:05:06.120000`) and serialises the same way.
+* **Bun** (`drivers/bun.ts`): the tagged-template form is the binary prepared path, and Bun caches it
+  per connection (a repeated query increments `Com_stmt_execute` only). `SQL.unsafe()` with no
+  parameters is `COM_QUERY`, so the driver splits the builder's `?` placeholders and calls the tagged
+  form for every statement, including inside `begin()`. Insert results still carry `count` and
+  `lastInsertRowid`. `SET`, `CREATE TABLE`, and `DROP TABLE` prepare on MySQL 8.4.
+
 ## Deviations (none change the JSON of the two endpoints)
 
-1. **Text protocol**: mysql2 uses `query()` (client-side escaping, one round trip) not prepared statements;
-   `Bun.SQL` uses `unsafe(sql, params)`. sqlx (Rust) uses prepared statements. Same SQL, different wire format.
-2. **Bun session time zone** is not forced to `+00:00` (Bun.SQL has no per-connection init hook). It only matters
+1. **Bun session time zone** is not forced to `+00:00` (Bun.SQL has no per-connection init hook). It only matters
    for `NOW()`/`CURRENT_TIMESTAMP`; `DATETIME` values are decoded as UTC by Bun regardless of the host `TZ`
    (verified with `TZ=America/New_York`).
-3. **Missing `belongs_to` row** throws (Rust: `BelongsTo<T>` load fails); a NULL FK also throws (no `Option` variant).
-4. Not ported (unused by the app): `simple_paginate`, `cursor_paginate`, `with_query_string`/`appends`/`with_path`,
+2. **Missing `belongs_to` row** throws (Rust: `BelongsTo<T>` load fails); a NULL FK also throws (no `Option` variant).
+3. Not ported (unused by the app): `simple_paginate`, `cursor_paginate`, `with_query_string`/`appends`/`with_path`,
    `with_count`/aggregates, has-many & friends, soft deletes, read replicas, sticky connections.
-5. The time precision/`DB_TIME_PRECISION`, `DB_READ_HOSTS`, `DB_WRITE_URL`, `DB_STICKY` env vars: only
+4. The time precision/`DB_TIME_PRECISION`, `DB_READ_HOSTS`, `DB_WRITE_URL`, `DB_STICKY` env vars: only
    `DB_TIME_PRECISION` is honoured (schema only).
-6. Rust app migrations take `&mut AnyTransaction`; TS ones take a `Transaction` (`tx.schema()`, `tx.table()`,
+5. Rust app migrations take `&mut AnyTransaction`; TS ones take a `Transaction` (`tx.schema()`, `tx.table()`,
    `tx.query()`, `tx.execute()`) and `index.ts` exports `migrations` built by `defineMigrations({name: module})`
    instead of the `migrations!` macro scanning the directory.
 

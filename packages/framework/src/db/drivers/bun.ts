@@ -2,13 +2,18 @@ import type { ConnectionConfig, Driver, ExecResult, Executor, Row, Value } from 
 import { timestampFromDate } from "../timestamp.ts";
 
 // Bun's SQL client; only available (and only imported) on the Bun runtime.
+interface BunResult extends Array<Row> {
+  count?: number;
+  lastInsertRowid?: number | bigint;
+}
+
 interface BunSql {
-  unsafe(sql: string, params?: unknown[]): Promise<Row[] & { count?: number; lastInsertRowid?: number | bigint }>;
+  // Parameterless `unsafe()` is COM_QUERY (text protocol). Parameterized calls may prepare,
+  // but not through the per-connection cache the tagged form uses, so the driver does not call it.
+  unsafe(sql: string, params?: unknown[]): Promise<BunResult>;
   begin<T>(fn: (tx: BunSql) => Promise<T>): Promise<T>;
   close(): Promise<void>;
-  // The tagged-template form (`sql\`...\``, `sql\`... ${value} ...\``) runs through the binary
-  // protocol and prepares the statement, which Bun caches per connection.
-  (strings: TemplateStringsArray, ...values: unknown[]): Promise<Row[]>;
+  (strings: TemplateStringsArray, ...values: unknown[]): Promise<BunResult>;
 }
 
 function normalize(rows: Row[]): Row[] {
@@ -24,14 +29,16 @@ function normalize(rows: Row[]): Row[] {
 }
 
 /**
- * Run `text` through Bun's binary-protocol prepared path. The builder's SQL uses `?` only as
- * placeholders, so splitting on `?` yields the tagged-template string segments and the bound values
- * become the interpolations. Bun prepares each distinct text once and caches it per connection —
- * matching Rust's sqlx `HasStatementCache` — so LIMIT/OFFSET stay inlined as literals for a stable
- * statement text per page.
+ * Bun's MySQL adapter prepares and caches the tagged-template form (binary protocol, one statement
+ * per distinct text per connection — sqlx's `HasStatementCache`). `unsafe()` does not, so split the
+ * builder's `?` placeholders into template segments. LIMIT/OFFSET are already literals, which keeps
+ * the cache key stable per page.
  */
-function prepared(sql: BunSql, text: string, params: readonly Value[]): Promise<Row[]> {
+function prepared(sql: BunSql, text: string, params: readonly Value[]): Promise<BunResult> {
   const segments = text.split("?");
+  if (segments.length !== params.length + 1) {
+    throw new Error(`SQL has ${segments.length - 1} placeholders but ${params.length} parameters`);
+  }
   const strings = segments.slice();
   Object.defineProperty(strings, "raw", { value: segments.slice(), enumerable: false });
   return sql(strings as unknown as TemplateStringsArray, ...(params as unknown[]));
@@ -44,7 +51,7 @@ function executorOf(sql: BunSql): Executor {
       return normalize(Array.from(result));
     },
     async execute(text, params = []): Promise<ExecResult> {
-      const result = await sql.unsafe(text, params as unknown[]);
+      const result = await prepared(sql, text, params);
       return { affectedRows: Number(result.count ?? 0), insertId: Number(result.lastInsertRowid ?? 0) };
     },
   };
