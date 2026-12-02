@@ -1,0 +1,18 @@
+{
+  "headers": [
+    "date",
+    "x-request-id",
+    "content-length",
+    "transfer-encoding",
+    "connection",
+    "keep-alive"
+  ],
+  "notes": {
+    "date": "Per-response UTC timestamp.",
+    "x-request-id": "Per-request random 128-bit hex identifier emitted by Laravel Rust.",
+    "content-length": "Varies with BASE_URL origin length in paginated JSON responses, and may be omitted when chunked.",
+    "transfer-encoding": "Hop-by-hop framing header that varies by HTTP server runtime.",
+    "connection": "Hop-by-hop connection management header that varies by HTTP server runtime.",
+    "keep-alive": "Hop-by-hop keep-alive parameter header that varies by HTTP server runtime."
+  }
+}

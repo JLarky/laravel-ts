@@ -1,0 +1,43 @@
+{
+  "name": "get-nope.accept-json",
+  "origin": "http://127.0.0.1:18003",
+  "request": {
+    "method": "GET",
+    "path": "/nope",
+    "headers": {
+      "Accept": "application/json"
+    }
+  },
+  "response": {
+    "status": 404,
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "x-frame-options",
+        "SAMEORIGIN"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "x-request-id",
+        "6ed9bda77325d0905a26b851be671612"
+      ],
+      [
+        "content-length",
+        "23"
+      ],
+      [
+        "date",
+        "Wed, 02 Dec 2026 17:05:04 GMT"
+      ]
+    ],
+    "bodyByteLength": 23,
+    "body": "{\"message\":\"Not Found\"}",
+    "bodyBase64": "eyJtZXNzYWdlIjoiTm90IEZvdW5kIn0="
+  }
+}

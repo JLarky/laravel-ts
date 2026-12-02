@@ -1,0 +1,39 @@
+{
+  "name": "get-up.accept-json",
+  "origin": "http://127.0.0.1:18003",
+  "request": {
+    "method": "GET",
+    "path": "/up",
+    "headers": {
+      "Accept": "application/json"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": [
+      [
+        "x-frame-options",
+        "SAMEORIGIN"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "x-request-id",
+        "123b6eac4da43d0af1e77aa850864f00"
+      ],
+      [
+        "content-length",
+        "0"
+      ],
+      [
+        "date",
+        "Wed, 02 Dec 2026 17:05:04 GMT"
+      ]
+    ],
+    "bodyByteLength": 0,
+    "body": "",
+    "bodyBase64": ""
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "name": "get-api-v1-chirps-page-5.accept-json",
+  "origin": "http://127.0.0.1:18003",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/chirps?page=5",
+    "headers": {
+      "Accept": "application/json"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "content-length",
+        "882"
+      ],
+      [
+        "vary",
+        "access-control-request-method, access-control-request-headers"
+      ],
+      [
+        "access-control-allow-origin",
+        "*"
+      ],
+      [
+        "x-frame-options",
+        "SAMEORIGIN"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "x-request-id",
+        "d5c978a301cc7aae4a12c191e93245e3"
+      ],
+      [
+        "date",
+        "Wed, 02 Dec 2026 17:05:04 GMT"
+      ]
+    ],
+    "bodyByteLength": 882,
+    "body": "{\"current_page\":5,\"data\":[],\"first_page_url\":\"http://127.0.0.1:18003/api/v1/chirps?page=1\",\"from\":null,\"last_page\":4,\"last_page_url\":\"http://127.0.0.1:18003/api/v1/chirps?page=4\",\"links\":[{\"url\":\"http://127.0.0.1:18003/api/v1/chirps?page=4\",\"label\":\"&laquo; Previous\",\"page\":4,\"active\":false},{\"url\":\"http://127.0.0.1:18003/api/v1/chirps?page=1\",\"label\":\"1\",\"page\":1,\"active\":false},{\"url\":\"http://127.0.0.1:18003/api/v1/chirps?page=2\",\"label\":\"2\",\"page\":2,\"active\":false},{\"url\":\"http://127.0.0.1:18003/api/v1/chirps?page=3\",\"label\":\"3\",\"page\":3,\"active\":false},{\"url\":\"http://127.0.0.1:18003/api/v1/chirps?page=4\",\"label\":\"4\",\"page\":4,\"active\":false},{\"url\":null,\"label\":\"Next &raquo;\",\"page\":null,\"active\":false}],\"next_page_url\":null,\"path\":\"http://127.0.0.1:18003/api/v1/chirps\",\"per_page\":50,\"prev_page_url\":\"http://127.0.0.1:18003/api/v1/chirps?page=4\",\"to\":null,\"total\":200}",
+    "bodyBase64": "eyJjdXJyZW50X3BhZ2UiOjUsImRhdGEiOltdLCJmaXJzdF9wYWdlX3VybCI6Imh0dHA6Ly8xMjcuMC4wLjE6MTgwMDMvYXBpL3YxL2NoaXJwcz9wYWdlPTEiLCJmcm9tIjpudWxsLCJsYXN0X3BhZ2UiOjQsImxhc3RfcGFnZV91cmwiOiJodHRwOi8vMTI3LjAuMC4xOjE4MDAzL2FwaS92MS9jaGlycHM/cGFnZT00IiwibGlua3MiOlt7InVybCI6Imh0dHA6Ly8xMjcuMC4wLjE6MTgwMDMvYXBpL3YxL2NoaXJwcz9wYWdlPTQiLCJsYWJlbCI6IiZsYXF1bzsgUHJldmlvdXMiLCJwYWdlIjo0LCJhY3RpdmUiOmZhbHNlfSx7InVybCI6Imh0dHA6Ly8xMjcuMC4wLjE6MTgwMDMvYXBpL3YxL2NoaXJwcz9wYWdlPTEiLCJsYWJlbCI6IjEiLCJwYWdlIjoxLCJhY3RpdmUiOmZhbHNlfSx7InVybCI6Imh0dHA6Ly8xMjcuMC4wLjE6MTgwMDMvYXBpL3YxL2NoaXJwcz9wYWdlPTIiLCJsYWJlbCI6IjIiLCJwYWdlIjoyLCJhY3RpdmUiOmZhbHNlfSx7InVybCI6Imh0dHA6Ly8xMjcuMC4wLjE6MTgwMDMvYXBpL3YxL2NoaXJwcz9wYWdlPTMiLCJsYWJlbCI6IjMiLCJwYWdlIjozLCJhY3RpdmUiOmZhbHNlfSx7InVybCI6Imh0dHA6Ly8xMjcuMC4wLjE6MTgwMDMvYXBpL3YxL2NoaXJwcz9wYWdlPTQiLCJsYWJlbCI6IjQiLCJwYWdlIjo0LCJhY3RpdmUiOmZhbHNlfSx7InVybCI6bnVsbCwibGFiZWwiOiJOZXh0ICZyYXF1bzsiLCJwYWdlIjpudWxsLCJhY3RpdmUiOmZhbHNlfV0sIm5leHRfcGFnZV91cmwiOm51bGwsInBhdGgiOiJodHRwOi8vMTI3LjAuMC4xOjE4MDAzL2FwaS92MS9jaGlycHMiLCJwZXJfcGFnZSI6NTAsInByZXZfcGFnZV91cmwiOiJodHRwOi8vMTI3LjAuMC4xOjE4MDAzL2FwaS92MS9jaGlycHM/cGFnZT00IiwidG8iOm51bGwsInRvdGFsIjoyMDB9"
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "name": "post-api-v1-chirps.no-accept",
+  "origin": "http://127.0.0.1:18003",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/chirps",
+    "headers": {}
+  },
+  "response": {
+    "status": 405,
+    "headers": [
+      [
+        "content-type",
+        "text/html; charset=utf-8"
+      ],
+      [
+        "allow",
+        "GET,HEAD"
+      ],
+      [
+        "vary",
+        "access-control-request-method, access-control-request-headers"
+      ],
+      [
+        "access-control-allow-origin",
+        "*"
+      ],
+      [
+        "x-frame-options",
+        "SAMEORIGIN"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "x-request-id",
+        "84a8cbe6c6a4fe2ab3906b5d31b18ac9"
+      ],
+      [
+        "content-length",
+        "4001"
+      ],
+      [
+        "date",
+        "Wed, 02 Dec 2026 17:05:04 GMT"
+      ]
+    ],
+    "bodyByteLength": 4001,
+    "body": "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>405 Method Not Allowed</title><style>body{margin:0}.laravel-error, .laravel-error * { box-sizing: border-box; }\n.laravel-error {\n    position: fixed;\n    inset: 0;\n    overflow: auto;\n    z-index: 2147483647;\n    font: 15px/1.6 ui-sans-serif, system-ui, -apple-system, sans-serif;\n    background: #fafaf9;\n    color: #1c1917;\n    text-align: left;\n}\n.laravel-error .center {\n    min-height: 100%;\n    display: flex;\n    align-items: center;\n    justify-content: center;\n    gap: 1rem;\n    color: #78716c;\n    font-size: 1.1rem;\n}\n.laravel-error .center strong { color: #1c1917; padding-right: 1rem; border-right: 1px solid #d6d3d1; }\n\n.laravel-error.debug { background: #fafafa; color: #171717; line-height: 1.5; }\n.laravel-error.debug .header-section { padding-top: 0; padding-bottom: 0; }\n.laravel-error.debug header { padding-bottom: 0; }\n.laravel-error.debug .diagnostics-section { padding-top: 3.5rem; }\n.laravel-error.debug h1, .laravel-error.debug header p, .laravel-error.debug .location { overflow-wrap: anywhere; }\n.laravel-error.debug .badges { flex-wrap: wrap; }\n.laravel-error.debug .badge {\n    display: inline-flex;\n    flex-shrink: 0;\n    align-items: center;\n    justify-content: center;\n    height: 1.5rem;\n    padding: 0 .375rem;\n    border-radius: .375rem;\n    font: .75rem/1 ui-monospace, monospace;\n}\n.laravel-error.debug .request-url { position: relative; top: 1.25rem; min-height: 2.5rem; padding-top: .375rem; padding-bottom: .375rem; }\n.laravel-error.debug .request-url > :last-child { min-width: 0; overflow-wrap: anywhere; }\n.laravel-error.debug .source-panel summary { min-height: 2.75rem; padding: .75rem 1rem; cursor: pointer; overflow-wrap: anywhere; }\n.laravel-error.debug .source-panel summary::after { content: '−'; margin-left: auto; }\n.laravel-error.debug .source-panel:not([open]) summary::after { content: '+'; }\n.laravel-error.debug .source-dot { width: .5rem; height: .5rem; border-radius: 50%; flex-shrink: 0; }\n.laravel-error.debug .source-code { overflow-x: auto; }\n.laravel-error.debug .source-code pre { min-width: max-content; margin: 0; }\n.laravel-error.debug .source-line { display: block; height: 1.75rem; padding: .25rem 1rem; line-height: 1.25rem; }\n.laravel-error.debug .source-line:nth-child(even) { background: #fff; }\n.laravel-error.debug .source-line[aria-current] { background: #fecdd3; }\n.laravel-error.debug .line-number { display: inline-block; width: 3rem; margin-right: 1.5rem; color: #737373; user-select: none; }\n.laravel-error.debug .source-unavailable { padding: 1rem; }\n.laravel-error.debug .context-row { min-height: 2.5rem; padding: .5rem 0; }\n.laravel-error.debug .context-row dt { flex-shrink: 0; }\n.laravel-error.debug .context-row dd { min-width: 0; max-width: 70%; overflow-wrap: anywhere; }\n.laravel-error.debug .context-rule { min-width: 1.5rem; height: .75rem; }\n.laravel-error.debug .causes { padding-left: 1.5rem; list-style: decimal; overflow-wrap: anywhere; }\n@media (max-width: 600px) {\n    .laravel-error.debug .line-number { width: 2rem; margin-right: .75rem; }\n    .laravel-error.debug .context-row { flex-wrap: wrap; }\n    .laravel-error.debug .context-row dd { width: 100%; max-width: 100%; }\n}\n@media (prefers-color-scheme: dark) {\n    .laravel-error { background: #0c0a09; color: #e7e5e4; }\n    .laravel-error .center strong { color: #fafaf9; }\n    .laravel-error.debug { background: #171717; color: #fff; }\n    .laravel-error.debug .source-line:nth-child(even) { background: #ffffff05; }\n    .laravel-error.debug .source-line[aria-current] { background: #881337; }\n    .laravel-error.debug .source-line[aria-current] .line-number { color: #fff; }\n    .laravel-error.debug .syntax-token { color: var(--shiki-dark) !important; }\n}\n</style></head><body><div class=\"laravel-error\"><div class=\"center\"><strong>405</strong><span>Method Not Allowed</span></div></div></body></html>",
+    "bodyBase64": "PCFET0NUWVBFIGh0bWw+PGh0bWwgbGFuZz0iZW4iPjxoZWFkPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij48bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLCBpbml0aWFsLXNjYWxlPTEiPjx0aXRsZT40MDUgTWV0aG9kIE5vdCBBbGxvd2VkPC90aXRsZT48c3R5bGU+Ym9keXttYXJnaW46MH0ubGFyYXZlbC1lcnJvciwgLmxhcmF2ZWwtZXJyb3IgKiB7IGJveC1zaXppbmc6IGJvcmRlci1ib3g7IH0KLmxhcmF2ZWwtZXJyb3IgewogICAgcG9zaXRpb246IGZpeGVkOwogICAgaW5zZXQ6IDA7CiAgICBvdmVyZmxvdzogYXV0bzsKICAgIHotaW5kZXg6IDIxNDc0ODM2NDc7CiAgICBmb250OiAxNXB4LzEuNiB1aS1zYW5zLXNlcmlmLCBzeXN0ZW0tdWksIC1hcHBsZS1zeXN0ZW0sIHNhbnMtc2VyaWY7CiAgICBiYWNrZ3JvdW5kOiAjZmFmYWY5OwogICAgY29sb3I6ICMxYzE5MTc7CiAgICB0ZXh0LWFsaWduOiBsZWZ0Owp9Ci5sYXJhdmVsLWVycm9yIC5jZW50ZXIgewogICAgbWluLWhlaWdodDogMTAwJTsKICAgIGRpc3BsYXk6IGZsZXg7CiAgICBhbGlnbi1pdGVtczogY2VudGVyOwogICAganVzdGlmeS1jb250ZW50OiBjZW50ZXI7CiAgICBnYXA6IDFyZW07CiAgICBjb2xvcjogIzc4NzE2YzsKICAgIGZvbnQtc2l6ZTogMS4xcmVtOwp9Ci5sYXJhdmVsLWVycm9yIC5jZW50ZXIgc3Ryb25nIHsgY29sb3I6ICMxYzE5MTc7IHBhZGRpbmctcmlnaHQ6IDFyZW07IGJvcmRlci1yaWdodDogMXB4IHNvbGlkICNkNmQzZDE7IH0KCi5sYXJhdmVsLWVycm9yLmRlYnVnIHsgYmFja2dyb3VuZDogI2ZhZmFmYTsgY29sb3I6ICMxNzE3MTc7IGxpbmUtaGVpZ2h0OiAxLjU7IH0KLmxhcmF2ZWwtZXJyb3IuZGVidWcgLmhlYWRlci1zZWN0aW9uIHsgcGFkZGluZy10b3A6IDA7IHBhZGRpbmctYm90dG9tOiAwOyB9Ci5sYXJhdmVsLWVycm9yLmRlYnVnIGhlYWRlciB7IHBhZGRpbmctYm90dG9tOiAwOyB9Ci5sYXJhdmVsLWVycm9yLmRlYnVnIC5kaWFnbm9zdGljcy1zZWN0aW9uIHsgcGFkZGluZy10b3A6IDMuNXJlbTsgfQoubGFyYXZlbC1lcnJvci5kZWJ1ZyBoMSwgLmxhcmF2ZWwtZXJyb3IuZGVidWcgaGVhZGVyIHAsIC5sYXJhdmVsLWVycm9yLmRlYnVnIC5sb2NhdGlvbiB7IG92ZXJmbG93LXdyYXA6IGFueXdoZXJlOyB9Ci5sYXJhdmVsLWVycm9yLmRlYnVnIC5iYWRnZXMgeyBmbGV4LXdyYXA6IHdyYXA7IH0KLmxhcmF2ZWwtZXJyb3IuZGVidWcgLmJhZGdlIHsKICAgIGRpc3BsYXk6IGlubGluZS1mbGV4OwogICAgZmxleC1zaHJpbms6IDA7CiAgICBhbGlnbi1pdGVtczogY2VudGVyOwogICAganVzdGlmeS1jb250ZW50OiBjZW50ZXI7CiAgICBoZWlnaHQ6IDEuNXJlbTsKICAgIHBhZGRpbmc6IDAgLjM3NXJlbTsKICAgIGJvcmRlci1yYWRpdXM6IC4zNzVyZW07CiAgICBmb250OiAuNzVyZW0vMSB1aS1tb25vc3BhY2UsIG1vbm9zcGFjZTsKfQoubGFyYXZlbC1lcnJvci5kZWJ1ZyAucmVxdWVzdC11cmwgeyBwb3NpdGlvbjogcmVsYXRpdmU7IHRvcDogMS4yNXJlbTsgbWluLWhlaWdodDogMi41cmVtOyBwYWRkaW5nLXRvcDogLjM3NXJlbTsgcGFkZGluZy1ib3R0b206IC4zNzVyZW07IH0KLmxhcmF2ZWwtZXJyb3IuZGVidWcgLnJlcXVlc3QtdXJsID4gOmxhc3QtY2hpbGQgeyBtaW4td2lkdGg6IDA7IG92ZXJmbG93LXdyYXA6IGFueXdoZXJlOyB9Ci5sYXJhdmVsLWVycm9yLmRlYnVnIC5zb3VyY2UtcGFuZWwgc3VtbWFyeSB7IG1pbi1oZWlnaHQ6IDIuNzVyZW07IHBhZGRpbmc6IC43NXJlbSAxcmVtOyBjdXJzb3I6IHBvaW50ZXI7IG92ZXJmbG93LXdyYXA6IGFueXdoZXJlOyB9Ci5sYXJhdmVsLWVycm9yLmRlYnVnIC5zb3VyY2UtcGFuZWwgc3VtbWFyeTo6YWZ0ZXIgeyBjb250ZW50OiAn4oiSJzsgbWFyZ2luLWxlZnQ6IGF1dG87IH0KLmxhcmF2ZWwtZXJyb3IuZGVidWcgLnNvdXJjZS1wYW5lbDpub3QoW29wZW5dKSBzdW1tYXJ5OjphZnRlciB7IGNvbnRlbnQ6ICcrJzsgfQoubGFyYXZlbC1lcnJvci5kZWJ1ZyAuc291cmNlLWRvdCB7IHdpZHRoOiAuNXJlbTsgaGVpZ2h0OiAuNXJlbTsgYm9yZGVyLXJhZGl1czogNTAlOyBmbGV4LXNocmluazogMDsgfQoubGFyYXZlbC1lcnJvci5kZWJ1ZyAuc291cmNlLWNvZGUgeyBvdmVyZmxvdy14OiBhdXRvOyB9Ci5sYXJhdmVsLWVycm9yLmRlYnVnIC5zb3VyY2UtY29kZSBwcmUgeyBtaW4td2lkdGg6IG1heC1jb250ZW50OyBtYXJnaW46IDA7IH0KLmxhcmF2ZWwtZXJyb3IuZGVidWcgLnNvdXJjZS1saW5lIHsgZGlzcGxheTogYmxvY2s7IGhlaWdodDogMS43NXJlbTsgcGFkZGluZzogLjI1cmVtIDFyZW07IGxpbmUtaGVpZ2h0OiAxLjI1cmVtOyB9Ci5sYXJhdmVsLWVycm9yLmRlYnVnIC5zb3VyY2UtbGluZTpudGgtY2hpbGQoZXZlbikgeyBiYWNrZ3JvdW5kOiAjZmZmOyB9Ci5sYXJhdmVsLWVycm9yLmRlYnVnIC5zb3VyY2UtbGluZVthcmlhLWN1cnJlbnRdIHsgYmFja2dyb3VuZDogI2ZlY2RkMzsgfQoubGFyYXZlbC1lcnJvci5kZWJ1ZyAubGluZS1udW1iZXIgeyBkaXNwbGF5OiBpbmxpbmUtYmxvY2s7IHdpZHRoOiAzcmVtOyBtYXJnaW4tcmlnaHQ6IDEuNXJlbTsgY29sb3I6ICM3MzczNzM7IHVzZXItc2VsZWN0OiBub25lOyB9Ci5sYXJhdmVsLWVycm9yLmRlYnVnIC5zb3VyY2UtdW5hdmFpbGFibGUgeyBwYWRkaW5nOiAxcmVtOyB9Ci5sYXJhdmVsLWVycm9yLmRlYnVnIC5jb250ZXh0LXJvdyB7IG1pbi1oZWlnaHQ6IDIuNXJlbTsgcGFkZGluZzogLjVyZW0gMDsgfQoubGFyYXZlbC1lcnJvci5kZWJ1ZyAuY29udGV4dC1yb3cgZHQgeyBmbGV4LXNocmluazogMDsgfQoubGFyYXZlbC1lcnJvci5kZWJ1ZyAuY29udGV4dC1yb3cgZGQgeyBtaW4td2lkdGg6IDA7IG1heC13aWR0aDogNzAlOyBvdmVyZmxvdy13cmFwOiBhbnl3aGVyZTsgfQoubGFyYXZlbC1lcnJvci5kZWJ1ZyAuY29udGV4dC1ydWxlIHsgbWluLXdpZHRoOiAxLjVyZW07IGhlaWdodDogLjc1cmVtOyB9Ci5sYXJhdmVsLWVycm9yLmRlYnVnIC5jYXVzZXMgeyBwYWRkaW5nLWxlZnQ6IDEuNXJlbTsgbGlzdC1zdHlsZTogZGVjaW1hbDsgb3ZlcmZsb3ctd3JhcDogYW55d2hlcmU7IH0KQG1lZGlhIChtYXgtd2lkdGg6IDYwMHB4KSB7CiAgICAubGFyYXZlbC1lcnJvci5kZWJ1ZyAubGluZS1udW1iZXIgeyB3aWR0aDogMnJlbTsgbWFyZ2luLXJpZ2h0OiAuNzVyZW07IH0KICAgIC5sYXJhdmVsLWVycm9yLmRlYnVnIC5jb250ZXh0LXJvdyB7IGZsZXgtd3JhcDogd3JhcDsgfQogICAgLmxhcmF2ZWwtZXJyb3IuZGVidWcgLmNvbnRleHQtcm93IGRkIHsgd2lkdGg6IDEwMCU7IG1heC13aWR0aDogMTAwJTsgfQp9CkBtZWRpYSAocHJlZmVycy1jb2xvci1zY2hlbWU6IGRhcmspIHsKICAgIC5sYXJhdmVsLWVycm9yIHsgYmFja2dyb3VuZDogIzBjMGEwOTsgY29sb3I6ICNlN2U1ZTQ7IH0KICAgIC5sYXJhdmVsLWVycm9yIC5jZW50ZXIgc3Ryb25nIHsgY29sb3I6ICNmYWZhZjk7IH0KICAgIC5sYXJhdmVsLWVycm9yLmRlYnVnIHsgYmFja2dyb3VuZDogIzE3MTcxNzsgY29sb3I6ICNmZmY7IH0KICAgIC5sYXJhdmVsLWVycm9yLmRlYnVnIC5zb3VyY2UtbGluZTpudGgtY2hpbGQoZXZlbikgeyBiYWNrZ3JvdW5kOiAjZmZmZmZmMDU7IH0KICAgIC5sYXJhdmVsLWVycm9yLmRlYnVnIC5zb3VyY2UtbGluZVthcmlhLWN1cnJlbnRdIHsgYmFja2dyb3VuZDogIzg4MTMzNzsgfQogICAgLmxhcmF2ZWwtZXJyb3IuZGVidWcgLnNvdXJjZS1saW5lW2FyaWEtY3VycmVudF0gLmxpbmUtbnVtYmVyIHsgY29sb3I6ICNmZmY7IH0KICAgIC5sYXJhdmVsLWVycm9yLmRlYnVnIC5zeW50YXgtdG9rZW4geyBjb2xvcjogdmFyKC0tc2hpa2ktZGFyaykgIWltcG9ydGFudDsgfQp9Cjwvc3R5bGU+PC9oZWFkPjxib2R5PjxkaXYgY2xhc3M9ImxhcmF2ZWwtZXJyb3IiPjxkaXYgY2xhc3M9ImNlbnRlciI+PHN0cm9uZz40MDU8L3N0cm9uZz48c3Bhbj5NZXRob2QgTm90IEFsbG93ZWQ8L3NwYW4+PC9kaXY+PC9kaXY+PC9ib2R5PjwvaHRtbD4="
+  }
+}
