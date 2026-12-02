@@ -1,0 +1,43 @@
+import type { Timestamp } from "./timestamp.ts";
+
+export type Row = Record<string, unknown>;
+export type Value = string | number | bigint | boolean | null | Date | Uint8Array;
+
+export interface ExecResult {
+  affectedRows: number;
+  /** AUTO_INCREMENT id of the (first) inserted row; 0 if none. */
+  insertId: number;
+}
+
+/** Something that runs SQL: a pool or a transaction. Rows come back already normalized (see Driver). */
+export interface Executor {
+  /** Run a statement that returns rows. `?` placeholders. */
+  query(sql: string, params?: readonly Value[]): Promise<Row[]>;
+  /** Run a statement that doesn't return rows (INSERT/UPDATE/DDL). */
+  execute(sql: string, params?: readonly Value[]): Promise<ExecResult>;
+}
+
+/**
+ * A database driver. Implementations must normalise results so models are runtime independent:
+ *  - integer columns (incl. BIGINT within the safe range) are `number`
+ *  - DATETIME/TIMESTAMP columns are {@link Timestamp} strings (`2026-01-01T00:00:00Z`)
+ *  - NULL is `null`
+ * The MySQL session time zone is `+00:00`.
+ */
+export interface Driver extends Executor {
+  readonly name: "mysql2" | "bun";
+  transaction<T>(fn: (tx: Executor) => Promise<T>): Promise<T>;
+  close(): Promise<void>;
+}
+
+export interface ConnectionConfig {
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  database: string;
+  /** Pool size, `DB_MAX_CONNECTIONS` (default 20). */
+  maxConnections: number;
+}
+
+export type { Timestamp };

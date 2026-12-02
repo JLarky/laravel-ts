@@ -1,0 +1,6 @@
+{
+  "name": "laravel-ts",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*", "app"]
+}

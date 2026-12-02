@@ -1,0 +1,8 @@
+{
+  "name": "@laravel-ts/app",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@laravel-ts/framework": "*"
+  }
+}
