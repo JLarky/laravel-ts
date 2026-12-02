@@ -1,0 +1,37 @@
+{
+  "name": "get-up.no-accept",
+  "origin": "http://127.0.0.1:18003",
+  "request": {
+    "method": "GET",
+    "path": "/up",
+    "headers": {}
+  },
+  "response": {
+    "status": 200,
+    "headers": [
+      [
+        "x-frame-options",
+        "SAMEORIGIN"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "x-request-id",
+        "079a3807f0d366c487bfadc154aa3782"
+      ],
+      [
+        "content-length",
+        "0"
+      ],
+      [
+        "date",
+        "Wed, 02 Dec 2026 17:05:04 GMT"
+      ]
+    ],
+    "bodyByteLength": 0,
+    "body": "",
+    "bodyBase64": ""
+  }
+}

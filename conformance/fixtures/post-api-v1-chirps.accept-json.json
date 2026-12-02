@@ -1,0 +1,55 @@
+{
+  "name": "post-api-v1-chirps.accept-json",
+  "origin": "http://127.0.0.1:18003",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/chirps",
+    "headers": {
+      "Accept": "application/json"
+    }
+  },
+  "response": {
+    "status": 405,
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "allow",
+        "GET,HEAD"
+      ],
+      [
+        "vary",
+        "access-control-request-method, access-control-request-headers"
+      ],
+      [
+        "access-control-allow-origin",
+        "*"
+      ],
+      [
+        "x-frame-options",
+        "SAMEORIGIN"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "x-request-id",
+        "9b1c18255c2be8d20c2f8ae80ea01b34"
+      ],
+      [
+        "content-length",
+        "32"
+      ],
+      [
+        "date",
+        "Wed, 02 Dec 2026 17:05:04 GMT"
+      ]
+    ],
+    "bodyByteLength": 32,
+    "body": "{\"message\":\"Method Not Allowed\"}",
+    "bodyBase64": "eyJtZXNzYWdlIjoiTWV0aG9kIE5vdCBBbGxvd2VkIn0="
+  }
+}

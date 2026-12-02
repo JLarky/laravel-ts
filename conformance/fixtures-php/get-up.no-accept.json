@@ -1,0 +1,41 @@
+{
+  "name": "get-up.no-accept",
+  "origin": "http://127.0.0.1:18004",
+  "request": {
+    "method": "GET",
+    "path": "/up",
+    "headers": {}
+  },
+  "response": {
+    "status": 200,
+    "headers": [
+      [
+        "host",
+        "127.0.0.1:18004"
+      ],
+      [
+        "connection",
+        "close"
+      ],
+      [
+        "x-powered-by",
+        "PHP/8.5.13"
+      ],
+      [
+        "cache-control",
+        "no-cache, private"
+      ],
+      [
+        "date",
+        "Wed, 02 Dec 2026 17:07:36 GMT"
+      ],
+      [
+        "content-type",
+        "text/html; charset=utf-8"
+      ]
+    ],
+    "bodyByteLength": 0,
+    "body": "",
+    "bodyBase64": ""
+  }
+}

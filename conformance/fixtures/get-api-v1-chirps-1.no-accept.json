@@ -1,0 +1,49 @@
+{
+  "name": "get-api-v1-chirps-1.no-accept",
+  "origin": "http://127.0.0.1:18003",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/chirps/1",
+    "headers": {}
+  },
+  "response": {
+    "status": 200,
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "content-length",
+        "222"
+      ],
+      [
+        "vary",
+        "access-control-request-method, access-control-request-headers"
+      ],
+      [
+        "access-control-allow-origin",
+        "*"
+      ],
+      [
+        "x-frame-options",
+        "SAMEORIGIN"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "x-request-id",
+        "ef6c920db64b5e5bfcae99b1ffdbb334"
+      ],
+      [
+        "date",
+        "Wed, 02 Dec 2026 17:05:04 GMT"
+      ]
+    ],
+    "bodyByteLength": 222,
+    "body": "{\"id\":1,\"text\":\"Chirp 1\",\"author_id\":1,\"created_at\":\"2026-01-01T00:00:00Z\",\"updated_at\":\"2026-01-01T00:00:00Z\",\"author\":{\"id\":1,\"username\":\"author1\",\"created_at\":\"2026-01-01T00:00:00Z\",\"updated_at\":\"2026-01-01T00:00:00Z\"}}",
+    "bodyBase64": "eyJpZCI6MSwidGV4dCI6IkNoaXJwIDEiLCJhdXRob3JfaWQiOjEsImNyZWF0ZWRfYXQiOiIyMDI2LTAxLTAxVDAwOjAwOjAwWiIsInVwZGF0ZWRfYXQiOiIyMDI2LTAxLTAxVDAwOjAwOjAwWiIsImF1dGhvciI6eyJpZCI6MSwidXNlcm5hbWUiOiJhdXRob3IxIiwiY3JlYXRlZF9hdCI6IjIwMjYtMDEtMDFUMDA6MDA6MDBaIiwidXBkYXRlZF9hdCI6IjIwMjYtMDEtMDFUMDA6MDA6MDBaIn19"
+  }
+}

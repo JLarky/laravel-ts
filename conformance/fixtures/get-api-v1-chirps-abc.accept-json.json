@@ -1,0 +1,51 @@
+{
+  "name": "get-api-v1-chirps-abc.accept-json",
+  "origin": "http://127.0.0.1:18003",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/chirps/abc",
+    "headers": {
+      "Accept": "application/json"
+    }
+  },
+  "response": {
+    "status": 404,
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "content-length",
+        "23"
+      ],
+      [
+        "vary",
+        "access-control-request-method, access-control-request-headers"
+      ],
+      [
+        "access-control-allow-origin",
+        "*"
+      ],
+      [
+        "x-frame-options",
+        "SAMEORIGIN"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "x-request-id",
+        "a27064ee36e63b8713edfb543114cede"
+      ],
+      [
+        "date",
+        "Wed, 02 Dec 2026 17:05:04 GMT"
+      ]
+    ],
+    "bodyByteLength": 23,
+    "body": "{\"message\":\"Not Found\"}",
+    "bodyBase64": "eyJtZXNzYWdlIjoiTm90IEZvdW5kIn0="
+  }
+}
