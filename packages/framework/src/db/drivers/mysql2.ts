@@ -1,0 +1,109 @@
+import mysql from "mysql2";
+import type { Pool, PoolConnection } from "mysql2";
+import type { ConnectionConfig, Driver, ExecResult, Executor, Row, Value } from "../driver.ts";
+import { timestampFromDatetime } from "../timestamp.ts";
+
+// mysql2 column type codes for DATETIME / TIMESTAMP.
+const TIMESTAMP = 7;
+const DATETIME = 12;
+
+interface FieldPacket {
+  name: string;
+  columnType?: number;
+}
+
+/** DATETIME/TIMESTAMP columns come back as `YYYY-MM-DD HH:MM:SS` text (dateStrings); make them Timestamps. */
+function normalize(rows: Row[], fields: FieldPacket[] | undefined): Row[] {
+  if (!fields || rows.length === 0) return rows;
+  let dates: string[] | undefined;
+  for (const field of fields) {
+    if (field.columnType === DATETIME || field.columnType === TIMESTAMP) (dates ??= []).push(field.name);
+  }
+  if (!dates) return rows;
+  for (const row of rows) {
+    for (const name of dates) {
+      const value = row[name];
+      if (typeof value === "string") row[name] = timestampFromDatetime(value);
+    }
+  }
+  return rows;
+}
+
+type Queryable = Pick<Pool, "query"> | Pick<PoolConnection, "query">;
+
+function executorOf(target: Queryable): Executor {
+  const run = (sql: string, params: readonly Value[]) =>
+    new Promise<[unknown, FieldPacket[] | undefined]>((resolve, reject) => {
+      (target as Pool).query(sql, params as unknown[], (error, result, fields) =>
+        error ? reject(error) : resolve([result, fields as FieldPacket[] | undefined]),
+      );
+    });
+  return {
+    async query(sql, params = []) {
+      const [result, fields] = await run(sql, params);
+      return normalize(result as Row[], fields);
+    },
+    async execute(sql, params = []): Promise<ExecResult> {
+      const [result] = await run(sql, params);
+      const header = result as { affectedRows?: number; insertId?: number };
+      return { affectedRows: header.affectedRows ?? 0, insertId: Number(header.insertId ?? 0) };
+    },
+  };
+}
+
+export class Mysql2Driver implements Driver {
+  readonly name = "mysql2" as const;
+  readonly #pool: Pool;
+  readonly #exec: Executor;
+
+  constructor(config: ConnectionConfig) {
+    this.#pool = mysql.createPool({
+      host: config.host,
+      port: config.port,
+      user: config.user,
+      password: config.password,
+      database: config.database,
+      connectionLimit: config.maxConnections,
+      // Times are stored and exchanged as UTC; keep them as text and format them ourselves.
+      dateStrings: ["DATETIME", "TIMESTAMP", "DATE"],
+      timezone: "Z",
+      charset: "utf8mb4",
+    });
+    // Commands on a connection run in order, so this lands before the first query on it.
+    this.#pool.on("connection", (connection) => {
+      connection.query("SET time_zone = '+00:00'");
+    });
+    this.#exec = executorOf(this.#pool);
+  }
+
+  query(sql: string, params?: readonly Value[]) {
+    return this.#exec.query(sql, params);
+  }
+
+  execute(sql: string, params?: readonly Value[]) {
+    return this.#exec.execute(sql, params);
+  }
+
+  async transaction<T>(fn: (tx: Executor) => Promise<T>): Promise<T> {
+    const connection = await new Promise<PoolConnection>((resolve, reject) =>
+      this.#pool.getConnection((error, connection) => (error ? reject(error) : resolve(connection))),
+    );
+    const call = (method: "beginTransaction" | "commit" | "rollback") =>
+      new Promise<void>((resolve, reject) => connection[method]((error) => (error ? reject(error) : resolve())));
+    try {
+      await call("beginTransaction");
+      const result = await fn(executorOf(connection));
+      await call("commit");
+      return result;
+    } catch (error) {
+      await call("rollback").catch(() => {});
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
+  close(): Promise<void> {
+    return new Promise((resolve, reject) => this.#pool.end((error) => (error ? reject(error) : resolve())));
+  }
+}

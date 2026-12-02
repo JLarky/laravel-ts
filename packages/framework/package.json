@@ -7,5 +7,14 @@
     "./http": "./src/http/index.ts",
     "./foundation": "./src/foundation/index.ts",
     "./db": "./src/db/index.ts"
+  },
+  "dependencies": {
+    "mysql2": "^3.14.0"
+  },
+  "scripts": {
+    "test:node": "node --test \"test/*.test.ts\"",
+    "test:bun": "bun test test/",
+    "test:deno": "deno test -A --no-check test/",
+    "test": "npm run test:node && npm run test:bun && npm run test:deno"
   }
 }
