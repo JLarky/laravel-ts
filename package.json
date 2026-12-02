@@ -7,7 +7,7 @@
     "app"
   ],
   "scripts": {
-    "test": "node --test packages/framework/src/http/http.test.ts",
+    "test": "node --test packages/framework/src/http/http.test.ts packages/framework/test/kernel.test.ts",
     "test:db": "npm --workspace @laravel-ts/framework test",
     "typecheck": "tsc"
   },

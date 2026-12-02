@@ -1,3 +1,4 @@
+import { currentRequestSpan } from "../foundation/telemetry.ts";
 import { HttpError, renderError } from "./response.ts";
 
 export interface RouteModel<T = unknown> {
@@ -90,6 +91,14 @@ export class Router {
     for (const route of this.#routes) {
       const match = route.pattern.exec(path);
       if (!match) continue;
+
+      // `routing/table.rs` records the matched route on the request's span before the
+      // route's middleware and handler run, so the route reaches every later log line.
+      const span = currentRequestSpan();
+      if (span) {
+        span.record("route", route.path);
+        span.record("http.route", route.path);
+      }
 
       if (request.method !== "GET" && request.method !== "HEAD") {
         const response = request.method === "OPTIONS"

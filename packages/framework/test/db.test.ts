@@ -45,7 +45,7 @@ test("driver and pool size come from the environment", async () => {
   const driver = await db.driver();
   assert.equal(driver.name, process.env.DB_DRIVER ?? ("Bun" in globalThis ? "bun" : "mysql2"));
   assert.equal(db.config.maxConnections, Number(process.env.DB_MAX_CONNECTIONS ?? 20));
-  assert.equal(db.config.port, 33062);
+  assert.equal(db.config.port, Number(new URL(process.env.DATABASE_URL!).port));
 });
 
 test("migrate creates the schema, seeds, records a batch and is idempotent", async () => {

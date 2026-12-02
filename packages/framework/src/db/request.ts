@@ -27,9 +27,9 @@ export function setRequestContextResolver(next?: RequestContextResolver): void {
   resolver = next ?? (() => fallback.getStore());
 }
 
-/** The current request, if any. */
+/** The current request, if any: the HTTP layer's resolver first, then one given to {@link runWithRequestContext}. */
 export function currentRequest(): RequestContext | undefined {
-  return resolver();
+  return resolver() ?? fallback.getStore();
 }
 
 /** Run `fn` with `context` as the current request (tests, or HTTP layers without their own storage). */

@@ -1,5 +1,7 @@
+import { currentRequestId } from "../foundation/telemetry.ts";
 import { requestContext } from "./context.ts";
 import { HttpError, renderError } from "./response.ts";
+import { requestIdOf } from "./request-id.ts";
 
 export interface HttpOptions {
   env?: string;
@@ -22,10 +24,9 @@ export function httpHandler(
     const url = new URL(incoming.url);
     const request = normalize(incoming, url);
     const headers = request.headers;
-    const providedId = headers.get("x-request-id");
-    const id = providedId && /^[a-zA-Z0-9_.:-]{1,128}$/.test(providedId)
-      ? providedId
-      : crypto.randomUUID().replaceAll("-", "");
+    // The kernel computed the request's ID, as Rust's kernel inserts `RequestId` into the
+    // request's extensions; the middleware falls back when no kernel is installed.
+    const id = currentRequestId() ?? requestIdOf(headers);
     const host = url.hostname.toLowerCase();
     const trusted = env === "local" || env === "testing" || host === appHost || host.endsWith(`.${appHost}`);
     const cors = trusted && /^\/+api\//.test(url.pathname);

@@ -6,6 +6,8 @@ import { httpHandler } from "../http/middleware.ts";
 import { Router } from "../http/router.ts";
 import { serve } from "../runtime/serve.ts";
 import { loadConfig, type AppConfig, type DatabaseEnv } from "./config.ts";
+import { kernelHandler } from "./kernel.ts";
+import { initLogging } from "./logging.ts";
 
 export type { AppConfig, DatabaseEnv } from "./config.ts";
 
@@ -82,10 +84,14 @@ export class Application {
   constructor(config: AppConfig, router: Router, migrations?: Migrations) {
     this.config = config;
     this.#migrations = migrations;
-    this.handle = httpHandler((request) => router.dispatch(request, config.debug), config);
+    // The kernel wraps the middleware, as Rust's kernel wraps the router: the request's
+    // span, its scope, and its log line run around everything else.
+    this.handle = kernelHandler(httpHandler((request) => router.dispatch(request, config.debug), config), config);
   }
 
   async runCli(args = process.argv.slice(2)): Promise<void> {
+    // `Application::run` installs the logger for every command before its work starts.
+    initLogging();
     const [command, ...flags] = args;
     if (command === "serve" && flags.length === 0) {
       this.#configureDatabase();
