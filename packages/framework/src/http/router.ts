@@ -18,6 +18,13 @@ type GroupName = "api" | "web" | undefined;
 
 interface Route {
   path: string;
+  /** The method this route answers. `HEAD` uses the `GET` route. */
+  method: string;
+  /**
+   * Routes for the other methods of the same path. The path table holds the first route
+   * registered for a path; `Router::route` merges method routers for one path the same way.
+   */
+  alternates?: Map<string, Route>;
   parameterNames: string[];
   api: boolean;
   group: GroupName;
@@ -80,6 +87,27 @@ export class Router {
   }
 
   get<Params extends object = Record<string, string>>(path: string, handler: Handler<Params>): RouteRegistration<Params> {
+    return this.#add("GET", path, handler);
+  }
+
+  /** `Router::post`: the method that carries a body, which `request.validate` reads. */
+  post<Params extends object = Record<string, string>>(path: string, handler: Handler<Params>): RouteRegistration<Params> {
+    return this.#add("POST", path, handler);
+  }
+
+  put<Params extends object = Record<string, string>>(path: string, handler: Handler<Params>): RouteRegistration<Params> {
+    return this.#add("PUT", path, handler);
+  }
+
+  patch<Params extends object = Record<string, string>>(path: string, handler: Handler<Params>): RouteRegistration<Params> {
+    return this.#add("PATCH", path, handler);
+  }
+
+  delete<Params extends object = Record<string, string>>(path: string, handler: Handler<Params>): RouteRegistration<Params> {
+    return this.#add("DELETE", path, handler);
+  }
+
+  #add<Params extends object>(method: string, path: string, handler: Handler<Params>): RouteRegistration<Params> {
     const fullPath = "/" + [this.#prefix, path]
       .map((part) => part.replace(/^\/+|\/+$/g, ""))
       .filter(Boolean)
@@ -96,6 +124,7 @@ export class Router {
 
     const route: Route = {
       path: fullPath,
+      method,
       parameterNames,
       api: this.#api,
       group: this.#group,
@@ -106,7 +135,14 @@ export class Router {
       uploadLimit: undefined,
       timeoutMs: undefined,
     };
-    this.#table.insert(fullPath, route);
+    // A second method for a path joins the route already there; the same method again reaches
+    // `insert`, which throws as it does for any second registration of a path.
+    const existing = this.#table.at(fullPath)?.value;
+    if (existing?.path === fullPath && existing.method !== method && !existing.alternates?.has(method)) {
+      (existing.alternates ??= new Map()).set(method, route);
+    } else {
+      this.#table.insert(fullPath, route);
+    }
     compileRoute(route);
     return new RouteRegistration<Params>(route);
   }
@@ -130,18 +166,31 @@ export class Router {
     if (matched === undefined) {
       return renderError(new HttpError(404), request, false, state.debug);
     }
-    if (method !== "GET" && method !== "HEAD") return methodNotAllowed(method, request, state.debug);
-    return dispatchMatched(matched.value, matched.params, state);
+    const route = routeFor(matched.value, method);
+    if (route === undefined) return methodNotAllowed(method, request, state.debug, allowedMethods(matched.value));
+    return dispatchMatched(route, matched.params, state);
   }
 }
 
-function methodNotAllowed(method: string, request: Request, debug: boolean): Response {
+/** The route of a path that answers `method`; `HEAD` selects the `GET` route. */
+function routeFor(primary: Route, method: string): Route | undefined {
+  const wanted = method === "HEAD" ? "GET" : method;
+  if (primary.method === wanted) return primary;
+  return primary.alternates?.get(wanted);
+}
+
+function allowedMethods(primary: Route): string {
+  const methods = [primary.method, ...(primary.alternates?.keys() ?? [])];
+  return methods.flatMap((method) => (method === "GET" ? ["GET", "HEAD"] : [method])).join(",");
+}
+
+function methodNotAllowed(method: string, request: Request, debug: boolean, allow = "GET,HEAD"): Response {
   // `GET,HEAD` has no space: the golden fixtures captured from the real app use
   // axum's spelling, which joins the methods with a bare comma.
   const response = method === "OPTIONS"
     ? new Response(null)
     : renderError(new HttpError(405), request, false, debug);
-  response.headers.set("allow", "GET,HEAD");
+  response.headers.set("allow", allow);
   return response;
 }
 
