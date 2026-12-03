@@ -18,6 +18,14 @@ export interface Executor {
 }
 
 /**
+ * One physical connection checked out of the driver pool (`Pool::acquire`), which the framework's
+ * parking holds onto between queries. `release` returns it to the driver.
+ */
+export interface HeldConnection extends Executor {
+  release(): void;
+}
+
+/**
  * A database driver. Implementations must normalise results so models are runtime independent:
  *  - integer columns (incl. BIGINT within the safe range) are `number`
  *  - DATETIME/TIMESTAMP columns are {@link Timestamp} strings (`2026-01-01T00:00:00Z`)
@@ -26,6 +34,8 @@ export interface Executor {
  */
 export interface Driver extends Executor {
   readonly name: "mysql2" | "bun";
+  /** Check out one connection (`sqlx::Pool::acquire`). The caller releases it. */
+  checkout(): Promise<HeldConnection>;
   transaction<T>(fn: (tx: Executor) => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }

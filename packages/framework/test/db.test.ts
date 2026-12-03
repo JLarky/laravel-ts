@@ -199,16 +199,13 @@ test("a page past the end is empty; junk page numbers mean page 1", async () => 
 });
 
 test("eager loading issues one batched IN query, not N+1", async () => {
+  // Queries run on a leased connection (`pools.rs::lease`), so the count is the statements
+  // `record_query` sees, not calls to the pool's `query`.
   const log: string[] = [];
-  const driver = await db.driver();
-  const original = driver.query.bind(driver);
-  driver.query = (sql, params) => (log.push(sql), original(sql, params));
-  try {
-    await feed("page=2");
-  } finally {
-    driver.query = original;
-  }
-  assert.deepEqual(log, [
+  listen((info) => log.push(info.sql));
+  const from = log.length;
+  await feed("page=2");
+  assert.deepEqual(log.slice(from), [
     "SELECT COUNT(*) AS aggregate FROM `chirps`",
     "SELECT * FROM `chirps` ORDER BY `id` DESC LIMIT 50 OFFSET 50",
     "SELECT * FROM `authors` WHERE `id` IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

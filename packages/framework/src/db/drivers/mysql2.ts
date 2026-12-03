@@ -1,6 +1,6 @@
 import mysql from "mysql2";
 import type { ExecuteValues, Pool, PoolConnection } from "mysql2";
-import type { ConnectionConfig, Driver, ExecResult, Executor, Row, Value } from "../driver.ts";
+import type { ConnectionConfig, Driver, ExecResult, Executor, HeldConnection, Row, Value } from "../driver.ts";
 import { timestampFromDatetime } from "../timestamp.ts";
 
 // mysql2 column type codes for DATETIME / TIMESTAMP.
@@ -86,6 +86,24 @@ export class Mysql2Driver implements Driver {
 
   execute(sql: string, params?: readonly Value[]) {
     return this.#exec.execute(sql, params);
+  }
+
+  /** `Pool::acquire`: one connection, held until `release` (the framework parks it between queries). */
+  checkout(): Promise<HeldConnection> {
+    return new Promise((resolve, reject) => {
+      this.#pool.getConnection((error, connection) => {
+        if (error || !connection) {
+          reject(error ?? new Error("couldn't acquire a connection"));
+          return;
+        }
+        const exec = executorOf(connection);
+        resolve({
+          query: (sql, params) => exec.query(sql, params),
+          execute: (sql, params) => exec.execute(sql, params),
+          release: () => connection.release(),
+        });
+      });
+    });
   }
 
   async transaction<T>(fn: (tx: Executor) => Promise<T>): Promise<T> {

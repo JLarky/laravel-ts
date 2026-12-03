@@ -75,18 +75,24 @@ export function beforeExecuting(callback: BeforeQuery): void {
 const managerHooks = new Hooks();
 
 /**
+ * `Entry::hooks` (`diagnostics.rs:197`): clone each diagnostics list, the manager's first, then
+ * the connection's. The clones are the dispatch even when both lists are empty.
+ */
+function cloneHooks<T>(select: (hooks: Hooks) => T[], connection: Hooks): T[] {
+  return select(managerHooks).slice().concat(select(connection).slice());
+}
+
+/**
  * `Entry::before_query` (`diagnostics.rs:184`): every manager hook, then every connection hook.
  * A hook that throws stops the query, as a `Result::Err` return does in Rust.
  */
 export function beforeQuery(connection: Hooks, info: QueryInfo): void {
-  for (const callback of managerHooks.before) callback(info);
-  for (const callback of connection.before) callback(info);
+  for (const callback of cloneHooks((hooks) => hooks.before, connection)) callback(info);
 }
 
 /** `Entry::record_query` (`diagnostics.rs:191`): every manager listener, then the connection's. */
 export function recordQuery(connection: Hooks, info: QueryInfo): void {
-  for (const listener of managerHooks.listeners) listener(info);
-  for (const listener of connection.listeners) listener(info);
+  for (const listener of cloneHooks((hooks) => hooks.listeners, connection)) listener(info);
 }
 
 /** The bound value as a `Binding` (`query.rs::push`): its type, never its value. */

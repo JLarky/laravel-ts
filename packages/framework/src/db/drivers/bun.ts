@@ -1,4 +1,4 @@
-import type { ConnectionConfig, Driver, ExecResult, Executor, Row, Value } from "../driver.ts";
+import type { ConnectionConfig, Driver, ExecResult, Executor, HeldConnection, Row, Value } from "../driver.ts";
 import { timestampFromDate } from "../timestamp.ts";
 
 // Bun's SQL client; only available (and only imported) on the Bun runtime.
@@ -12,8 +12,14 @@ interface BunSql {
   // but not through the per-connection cache the tagged form uses, so the driver does not call it.
   unsafe(sql: string, params?: unknown[]): Promise<BunResult>;
   begin<T>(fn: (tx: BunSql) => Promise<T>): Promise<T>;
+  /** Check out one pooled connection. `release` returns it. */
+  reserve(): Promise<ReservedSql>;
   close(): Promise<void>;
   (strings: TemplateStringsArray, ...values: unknown[]): Promise<BunResult>;
+}
+
+interface ReservedSql extends BunSql {
+  release(): void;
 }
 
 function normalize(rows: Row[]): Row[] {
@@ -82,6 +88,17 @@ export class BunDriver implements Driver {
 
   execute(sql: string, params?: readonly Value[]) {
     return this.#exec.execute(sql, params);
+  }
+
+  /** `Pool::acquire` via `Bun.SQL.reserve`: one connection, held until `release`. */
+  async checkout(): Promise<HeldConnection> {
+    const reserved = await this.#sql.reserve();
+    const exec = executorOf(reserved);
+    return {
+      query: (sql, params) => exec.query(sql, params),
+      execute: (sql, params) => exec.execute(sql, params),
+      release: () => reserved.release(),
+    };
   }
 
   transaction<T>(fn: (tx: Executor) => Promise<T>): Promise<T> {

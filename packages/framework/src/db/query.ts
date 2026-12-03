@@ -18,7 +18,8 @@
 
 import { DB_TARGET, Span, createSpan, disabledSpan, spanEnabled, fail } from "../foundation/telemetry.ts";
 import { beforeQuery, bindingOf, recordQuery, type Hooks, type QueryInfo, type SqlDriver } from "./diagnostics.ts";
-import { routingState } from "./routing.ts";
+import { statementFinished, type ConnectionLease } from "./pools.ts";
+import { routingState, type RoutingState } from "./routing.ts";
 import type { ExecResult, Executor, Row, Value } from "./driver.ts";
 
 /** `query.rs::span`'s driver → OTel system name match. */
@@ -78,8 +79,11 @@ export interface QueryConnection {
   sqlDriver(): SqlDriver;
   /** The transaction this task's query joins (`Connection::joined`, `connection.rs:223`), or none. */
   joinedTransaction(): Executor | undefined;
-  /** The connection's pool, as `Connection::lease` acquires it. */
-  pool(): Promise<Executor>;
+  /**
+   * `Source::acquire` (`query.rs:102`): the writer's lease. A read with no reader group does not
+   * evaluate `uses_writer` (`connection.rs:259-263`).
+   */
+  lease(read: boolean, state: RoutingState | undefined): Promise<ConnectionLease>;
 }
 
 /**
@@ -116,13 +120,14 @@ async function runStatement<T extends Row[] | ExecResult>(
 /**
  * `Query::run_query` (`query.rs:704-770`), the per-query flow in Rust's order:
  *
- * 1. `start` (`query.rs:253`): the `QueryInfo` — connection name, dialect, SQL, one `Binding`
- *    per bound value — the transaction the query joins, and the before-query guards.
- * 2. `Source::acquire` (`query.rs:102`): the request's routing state for the connection
- *    (`Entry::routing`, `db.rs:469`), then the connection itself. A write marks the routing state
- *    modified before it runs (`query.rs:728-732`).
- * 3. The statement, timed by `Instant::now` (`query.rs:734-738`), then `record_query`
- *    (`query.rs:767`): every listener, even when none is registered.
+ * 1. `start` (`query.rs:253`): the `QueryInfo` — connection name, dialect, a copy of the SQL, one
+ *    `Binding` per bound value — the transaction the query joins, and the before-query guards.
+ * 2. `Source::acquire` (`query.rs:102`): the request's routing state (`Entry::routing`,
+ *    `db.rs:469`), then a leased connection. The wait is not part of `elapsed`. A write marks the
+ *    routing state modified before it runs (`query.rs:728-732`).
+ * 3. The statement, timed by `Instant::now` (`query.rs:734-738`). The lease drops before
+ *    `record_query` (`query.rs:739`, `767`), which runs every listener even when none is registered.
+ *    A failed statement is not recorded.
  */
 async function runQuery<T extends Row[] | ExecResult>(
   connection: QueryConnection,
@@ -133,29 +138,44 @@ async function runQuery<T extends Row[] | ExecResult>(
 ): Promise<T> {
   const transaction = connection.joinedTransaction();
   const info: QueryInfo = {
-    connection: connection.name,
+    connection: owned(connection.name),
     driver: connection.sqlDriver(),
-    sql,
+    sql: owned(sql),
     bindings: params.map(bindingOf),
     read,
     joinedTransaction: transaction !== undefined,
     elapsed: 0,
+    // `Location::caller()` is a static callsite pointer, not a formatted string (`query.rs:162`).
     location: "db::query",
   };
   beforeQuery(connection.hooks, info);
 
   const state = routingState(connection.id);
-  const executor = transaction ?? (await connection.pool());
-  if (!read && state !== undefined) state.markModified(true);
-
-  const started = performance.now();
-  const result: T = read
-    ? ((await executor.query(sql, params)) as T)
-    : ((await executor.execute(sql, params)) as T);
-  info.elapsed = performance.now() - started;
+  const leased = transaction === undefined ? await connection.lease(read, state) : undefined;
+  const executor = transaction ?? leased!.connection;
+  let clean = true;
+  let result: T;
+  try {
+    if (!read && state !== undefined) state.markModified(true);
+    const started = performance.now();
+    result = read
+      ? ((await executor.query(sql, params)) as T)
+      : ((await executor.execute(sql, params)) as T);
+    info.elapsed = performance.now() - started;
+  } catch (error) {
+    clean = statementFinished(error);
+    throw error;
+  } finally {
+    leased?.finish(clean);
+  }
 
   recordQuery(connection.hooks, info);
   return result;
+}
+
+/** `String::to_owned` of the SQL and the connection name into `QueryInfo` (`query.rs:256-258`). */
+function owned(text: string): string {
+  return text === "" ? "" : text[0]! + text.slice(1);
 }
 
 // -------------------------------------------------------------------------------------------------

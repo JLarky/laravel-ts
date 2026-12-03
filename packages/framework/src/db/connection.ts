@@ -3,7 +3,8 @@ import { configFromEnv } from "./config.ts";
 import type { ConnectionConfig, Driver, ExecResult, Executor, Row, Value } from "./driver.ts";
 import { Builder } from "./builder.ts";
 import { Hooks, type SqlDriver } from "./diagnostics.ts";
-import { CONNECTION_ID, routingState } from "./routing.ts";
+import { Parking, type ConnectionLease } from "./pools.ts";
+import { CONNECTION_ID, type RoutingState } from "./routing.ts";
 import { runRead, runWrite } from "./query.ts";
 import { Schema } from "./schema.ts";
 
@@ -46,6 +47,9 @@ export class Database {
   #driver?: Promise<Driver>;
   #config?: ConnectionConfig;
   #name?: DriverName;
+  #parking?: Parking;
+  /** `Entry::pools`: the writer group. `reader` stays absent — this slice configures no read hosts. */
+  #pools?: { reader: undefined; writer: Parking; sticky: false };
 
   /** Override the env-derived configuration (call before the first query). */
   configure(config: Partial<ConnectionConfig> & { driver?: DriverName }): this {
@@ -94,9 +98,29 @@ export class Database {
     return transactions.getStore();
   }
 
-  /** `Connection::lease`: the connection's own pool, without a transaction's override. */
-  pool(): Promise<Executor> {
-    return this.driver();
+  /**
+   * `Source::acquire` (`query.rs:102`) for a pooled query. `acquire_read` (`connection.rs:259`)
+   * leases the writer when the connection has no reader group, without evaluating `uses_writer`.
+   * `lease` (`connection.rs:186`) locks the pools again and checks out of the writer.
+   */
+  lease(read: boolean, state: RoutingState | undefined): Promise<ConnectionLease> {
+    const pools = this.#poolGroup();
+    if (read && pools.reader !== undefined && !(state?.usesWriter(pools.sticky) ?? true)) {
+      return pools.reader;
+    }
+    return this.#poolGroup().writer.lease();
+  }
+
+  /** `Entry::pools` (`db.rs:431`): the connection's pool group, created on first use. */
+  #poolGroup(): { reader: undefined; writer: Parking; sticky: false } {
+    return (this.#pools ??= { reader: undefined, writer: this.#parkingLot(), sticky: false });
+  }
+
+  #parkingLot(): Parking {
+    return (this.#parking ??= new Parking(this.config.maxConnections, async () => {
+      const driver = await this.driver();
+      return driver.checkout();
+    }));
   }
 
   /** A query builder on `name` that returns plain rows. */
@@ -118,8 +142,12 @@ export class Database {
   }
 
   async close(): Promise<void> {
+    const parking = this.#parking;
     const driver = this.#driver;
+    this.#parking = undefined;
+    this.#pools = undefined;
     this.#driver = undefined;
+    parking?.close();
     if (driver) await (await driver).close();
   }
 }
