@@ -6,6 +6,7 @@ import { httpHandler } from "../http/middleware.ts";
 import { Router } from "../http/router.ts";
 import { serve } from "../runtime/serve.ts";
 import { superviseIfRequested } from "../runtime/supervise.ts";
+import { createDispatcher, Dispatcher } from "../events/index.ts";
 import { Boot } from "./boot.ts";
 import { loadConfig, type AppConfig, type DatabaseEnv } from "./config.ts";
 import { App, Context } from "./context.ts";
@@ -54,6 +55,7 @@ export class Routing {
 class ApplicationBuilder {
   #migrations: Migrations | undefined;
   #routeFiles: ((routing: Routing) => void)[] = [];
+  readonly #eventHooks: ((events: Dispatcher, config: AppConfig) => void)[] = [];
 
   withMigrations(migrations: Migrations): this {
     this.#migrations = migrations;
@@ -65,11 +67,17 @@ class ApplicationBuilder {
     return this;
   }
 
+  /** `ApplicationBuilder::with_events` (`foundation/mod.rs:537`). */
+  withEvents(register: (events: Dispatcher, config: AppConfig) => void): this {
+    this.#eventHooks.push(register);
+    return this;
+  }
+
   create(): Application {
     const config = loadConfig();
     const routing = new Routing();
     for (const register of this.#routeFiles) register(routing);
-    return new Application(config, routing.build(), this.#migrations);
+    return new Application(config, routing.build(), this.#migrations, this.#eventHooks);
   }
 }
 
@@ -82,7 +90,12 @@ export class Application {
     return new ApplicationBuilder();
   }
 
-  constructor(config: AppConfig, router: Router, migrations?: Migrations) {
+  constructor(
+    config: AppConfig,
+    router: Router,
+    migrations?: Migrations,
+    eventHooks: readonly ((events: Dispatcher, config: AppConfig) => void)[] = [],
+  ) {
     this.config = config;
     this.#migrations = migrations;
     // The kernel wraps the middleware stack, as Rust's kernel wraps the router the global
@@ -92,6 +105,9 @@ export class Application {
     // `Application` builds what every request's context is made of (`context/mod.rs::App`): the
     // config, the container, and the one `Boot` that registers the services a request resolves.
     const app = new App(config);
+    const dispatcher = createDispatcher();
+    for (const hook of eventHooks) hook(dispatcher, config);
+    app.services.instance(Dispatcher, dispatcher);
     app.services.singleton(DatabaseManager, () => new DatabaseManager([db], db.name));
     app.parts.set(Boot, new Boot([async () => void await app.services.resolve(DatabaseManager)]));
     this.handle = kernelHandler(

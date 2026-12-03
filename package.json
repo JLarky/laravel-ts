@@ -7,7 +7,7 @@
     "app"
   ],
   "scripts": {
-    "test": "node --test packages/framework/src/http/http.test.ts packages/framework/src/http/middleware.test.ts packages/framework/test/kernel.test.ts packages/framework/test/matchit.test.ts packages/framework/test/context.test.ts packages/framework/src/runtime/supervise.test.ts",
+    "test": "node --test packages/framework/src/http/http.test.ts packages/framework/src/http/middleware.test.ts packages/framework/test/kernel.test.ts packages/framework/test/matchit.test.ts packages/framework/test/context.test.ts packages/framework/test/events.test.ts packages/framework/src/runtime/supervise.test.ts",
     "test:db": "npm --workspace @laravel-ts/framework test",
     "typecheck": "tsc"
   },

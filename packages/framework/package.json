@@ -6,7 +6,8 @@
   "exports": {
     "./http": "./src/http/index.ts",
     "./foundation": "./src/foundation/index.ts",
-    "./db": "./src/db/index.ts"
+    "./db": "./src/db/index.ts",
+    "./events": "./src/events/index.ts"
   },
   "dependencies": {
     "mysql2": "^3.14.0"
