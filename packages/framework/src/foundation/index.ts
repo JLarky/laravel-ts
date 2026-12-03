@@ -1,11 +1,13 @@
 import process from "node:process";
 import { createInterface } from "node:readline/promises";
 import { configFromEnv, db, detectDriver, runMigrations, setRequestContextResolver } from "../db/index.ts";
-import { requestContext } from "../http/context.ts";
+import { DatabaseManager } from "../db/manager.ts";
 import { httpHandler } from "../http/middleware.ts";
 import { Router } from "../http/router.ts";
 import { serve } from "../runtime/serve.ts";
+import { Boot } from "./boot.ts";
 import { loadConfig, type AppConfig, type DatabaseEnv } from "./config.ts";
+import { App, Context } from "./context.ts";
 import { kernelHandler } from "./kernel.ts";
 import { initLogging } from "./logging.ts";
 
@@ -13,13 +15,10 @@ export type { AppConfig, DatabaseEnv } from "./config.ts";
 
 type Migrations = Parameters<typeof runMigrations>[0];
 
-// The DB paginator reads the request the kernel already parsed (`request.origin()` and
-// `request.path()` in Rust read the request's own `Uri`), so no second URL parse happens.
-setRequestContextResolver(() => {
-  const state = requestContext.getStore();
-  if (!state) return;
-  return { origin: state.origin, path: state.pathname, query: state.query };
-});
+// The DB paginator reads the request through the task's context (`pagination/mod.rs:151`:
+// `Context::current()`, then `request()` for `origin()`, `path()` and `query()`), so the origin
+// and path are the ones the kernel parsed once.
+setRequestContextResolver(() => Context.current()?.request());
 
 type RouteFile = (router: Router) => void;
 
@@ -88,9 +87,15 @@ export class Application {
     // The kernel wraps the middleware stack, as Rust's kernel wraps the router the global
     // group was applied to: the request's span, its scopes, and its log line run around
     // everything else, and the stack's own work runs on the state the kernel built.
+    //
+    // `Application` builds what every request's context is made of (`context/mod.rs::App`): the
+    // config, the container, and the one `Boot` that registers the services a request resolves.
+    const app = new App(config);
+    app.services.singleton(DatabaseManager, () => new DatabaseManager([db], db.name));
+    app.parts.set(Boot, new Boot([async () => void await app.services.resolve(DatabaseManager)]));
     this.handle = kernelHandler(
       httpHandler((request) => router.dispatch(request, config.debug)),
-      { env: config.env, debug: config.debug, appUrl: config.url },
+      { env: config.env, debug: config.debug, appUrl: config.url, app },
     );
   }
 

@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { configFromEnv } from "./config.ts";
 import type { ConnectionConfig, Driver, ExecResult, Executor, Row, Value } from "./driver.ts";
 import { Builder } from "./builder.ts";
@@ -6,6 +5,7 @@ import { Hooks, type SqlDriver } from "./diagnostics.ts";
 import { Parking, type ConnectionLease } from "./pools.ts";
 import { CONNECTION_ID, type RoutingState } from "./routing.ts";
 import { runRead, runWrite } from "./query.ts";
+import { transactions } from "./scope.ts";
 import { Schema } from "./schema.ts";
 
 export type DriverName = "mysql2" | "bun";
@@ -32,8 +32,6 @@ export async function createDriver(config: ConnectionConfig, name: DriverName = 
   }
   return new (await import("./drivers/mysql2.ts")).Mysql2Driver(config);
 }
-
-const transactions = new AsyncLocalStorage<Executor>();
 
 /** The database facade: one lazily created connection pool per process. */
 export class Database {

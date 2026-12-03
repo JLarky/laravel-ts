@@ -16,7 +16,7 @@ import {
 } from "../src/db/index.ts";
 import { cloneModel } from "../src/db/model.ts";
 import { RoutingState, routingState } from "../src/db/routing.ts";
-import { requestScope, Span } from "../src/foundation/telemetry.ts";
+import { App, Context } from "../src/foundation/context.ts";
 import { Author, Chirp } from "../../../app/models/index.ts";
 import { migrations } from "../../../app/database/migrations/index.ts";
 
@@ -335,13 +335,9 @@ test("eager loading gives parents sharing a key copies of the related model", as
 test("a write inside a request marks the connection's routing state", async () => {
   // `query.rs::728-732`: `Access::Write` marks the state before the statement runs. Reads never
   // mark it, and outside a request scope there is no routing state to resolve.
-  const scope = {
-    span: new Span("info", "laravel::request", "request", []),
-    requestId: "test",
-    cloudRequestId: undefined,
-    logged: new Map(),
-  };
-  await requestScope.run(scope, async () => {
+  const app = new App({ env: "production", url: "http://localhost", debug: false, key: undefined, database: {}, host: "0.0.0.0", port: 8000 });
+  const context = Context.create(app, undefined);
+  await context.scope(async () => {
     const read = routingState(db.id);
     assert.ok(read instanceof RoutingState);
     assert.equal(read.modified, false);

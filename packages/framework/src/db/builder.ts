@@ -1,4 +1,4 @@
-import { db } from "./connection.ts";
+import { defaultConnection } from "./manager.ts";
 import type { ExecResult, Row, Value } from "./driver.ts";
 import type { Model, ModelClass } from "./model.ts";
 import type { Relation } from "./relation.ts";
@@ -111,6 +111,8 @@ export class Builder<T = Row> {
 
   async get(): Promise<T[]> {
     const { sql, params } = this.#select();
+    // `Builder::execution` (`execute.rs:1080`): the default connection, resolved when the query runs.
+    const db = defaultConnection();
     const rows = await db.query(sql, params);
     if (!this.#model) return rows as T[];
     const model = this.#model;
@@ -134,6 +136,7 @@ export class Builder<T = Row> {
 
   async count(): Promise<number> {
     const where = this.#where();
+    const db = defaultConnection();
     const rows = await db.query(`SELECT COUNT(*) AS aggregate FROM ${quote(this.#table)}${where.sql}`, where.params);
     return Number(rows[0]?.aggregate ?? 0);
   }
@@ -161,7 +164,7 @@ export class Builder<T = Row> {
     const placeholders = `(${columns.map(() => "?").join(", ")})`;
     const sql = `INSERT INTO ${quote(this.#table)} (${columns.map(quote).join(", ")}) VALUES ${rows.map(() => placeholders).join(", ")}`;
     const params = rows.flatMap((row) => columns.map((column) => (row[column] ?? null) as Value));
-    return db.execute(sql, params);
+    return defaultConnection().execute(sql, params);
   }
 }
 

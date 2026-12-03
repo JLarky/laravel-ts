@@ -25,11 +25,11 @@ the global group was applied to. Per request, in Rust's order:
 | `RequestId::of` (`kernel.rs:98`) | `requestIdOf` | Computed once here and reused: the state carries it, and the response gets `X-Request-Id` at `kernel.rs:156` unless it already has one. Keeps valid incoming IDs of 1–128 ASCII letters, digits, or `-_.:`; otherwise 32 lowercase hex digits. |
 | `origin` (`kernel.rs:101`) | `requestOrigin` | `X-Forwarded-Proto`/`X-Forwarded-Host` first (first comma-separated value, validated), then the `Host` header, then the URL, then `localhost` — and since `TrustProxies` strips the forwarded headers by default, the `Host` header decides in practice, as in Rust. `TrustHosts` and the paginator read this one origin. |
 | `request_span` (`kernel.rs:187`) | `requestSpan` | `info_span!("request")` on `laravel::request` with `id` (`%`), `method` (`%`), `path` (`%`), `route` (Empty), `otel.name`, `otel.kind`, `otel.status_code` (Empty), `http.request.method`, `http.request.method_original`, `http.route` (Empty), `http.response.status_code` (Empty), `url.path` (`%`), `url.scheme`. Held per request in an `AsyncLocalStorage` scope (`foundation/telemetry.ts`). |
-| Request `Context` scope (`kernel.rs:119, 138`) | `requestScope` + `requestContext` | The per-request scopes hold the span, the request ID, the `Cloud-Request-ID` header, and the `context::add` values that lines carry. The container/services parts of `Context` are the existing TS seams and stay as they were. |
+| Request `Context` (`kernel.rs:119, 123, 137-138, 147`) | `Context` (`foundation/context.ts`) | Created per request around a `RequestState` built from the request's head, entered with the db layer's two task-locals, and re-entered on every body poll. See "Request `Context` and the service container". |
 | `RequestLine` + `Drop` (`kernel.rs:223-267`) | `RequestLine` | `started`, the `quiet` flag (`!env.is_local()`), status defaulting to `499`, and the `{method} {path} {status} {elapsed}` line at debug outside local / info in local, with `status` and `duration_ms` fields, written when the request ends. A disabled callsite builds no message: `duration_ms` is computed as Rust's `Drop` does, but the elapsed label and the message exist only when a channel would take the line. |
 | `Logged` body wrapper (`kernel.rs:271-307`) | `logged` | See "The response body" below. |
 | Health check / reload stream spans (`kernel.rs:103-113`) | — | Skipped. The app registers `/up` as a regular route and has no reload stream, so every request gets a span. |
-| Shutdown cut-off (`kernel.rs:137-153`), `RecordRoot` | — | Skipped. The TS runtime serves until the process stops; `RecordRoot` is only for the testing layer and Laravel Cloud. |
+| Shutdown cut-off (`kernel.rs:137-153`), `RecordRoot` | `Shutdown.cuttingOff` | The receiver and the biased check before the handler are ported with the context (see "Request `Context` and the service container"). Nothing sets the `cutOff` stage — the TS runtime serves until the process stops — so the 503 never fires. `RecordRoot` is only for the testing layer and Laravel Cloud, and is skipped. |
 
 ## Global middleware, in Rust's order (first wraps the rest)
 
@@ -113,8 +113,10 @@ context (`context/body.rs:49-51`):
 - A body the runtime hands over whole — `json()` and the error pages build
   theirs from one in-memory buffer, marked with `COMPLETE_BODY` — ends at
   hand-over, so the line is recorded on the spot without a stream adapter.
-  Polling Rust's `Full` body only ever yields the buffer it already holds;
-  there is nothing left to poll or to re-enter a context for.
+  Polling Rust's `Full` body only ever yields the buffer it already holds, but
+  `InContext::poll_frame` still enters the span and the context for that one
+  poll (`context/body.rs:64-87`), and the kernel does the same at hand-over
+  (`entered`).
 - Every other body is adapted with the thinnest faithful adapter: one
   `ReadableStream` per response whose pull forwards one frame of the original
   body inside the request's scopes. The read's promise is the pull's own, so
@@ -142,7 +144,7 @@ the kernel's scope.
 | Rust piece | Result | Notes |
 | --- | --- | --- |
 | `request_span` (kernel.rs:187) | Ported | Field set as in the kernel table above. Held per request in an `AsyncLocalStorage` scope (`foundation/telemetry.ts`). |
-| Request `Context` scope (kernel.rs:119, 138) | Ported minimally | The per-request scope holds the span, the request ID, the `Cloud-Request-ID` header, and the `context::add` values that lines carry. The container/services parts of `Context` are the existing TS seams and stay as they were. |
+| Request `Context` (kernel.rs:119, 138) | Ported | `foundation/context.ts` and `foundation/container.ts`; the span's scope (`requestScope`) keeps only the span and the request ID. See "Request `Context` and the service container". |
 | `RequestLine` + `Drop` (kernel.rs:223-267) | Ported | `started`, the `quiet` flag (`!env.is_local()`), status defaulting to `499`, and the `{method} {path} {status} {elapsed}` line at debug outside local / info in local, with `status` and `duration_ms` fields, written when the request ends. |
 | Route recording (routing/table.rs:795) | Ported | The router records `route` and `http.route` on the span after the path matches and its parameters decode, before route middleware, so 405s on matched paths carry no route and 413s do. |
 | Status recording + 5xx failure (kernel.rs:170-177) | Ported | `http.response.status_code` after the handler; a 5xx calls `telemetry::fail` with `Summary::server_status` (the reason phrase), which without the `opentelemetry` feature records only `otel.status_code`. The error a handled 5xx reported is not visible at this layer in the TS port, so the summary is always the status's, never the error's. |
@@ -168,6 +170,51 @@ empty for normal traffic — and empty at `info` too. The TS port prints the sam
 nothing, and a warning inside a request prints with the same span prefix
 (`request{id=… method=GET path=/api/v1/chirps route="/api/v1/chirps{…}"}`).
 
+## Request `Context` and the service container
+
+Laravel Rust's kernel builds a `Context` for every request and everything below it —
+handlers, the db layer, the paginator — finds the application through it. Port of
+`laravel-rust-core-0.1.4/src/context/` and the parts of `container/services.rs` the request path uses
+(`foundation/context.ts`, `foundation/container.ts`, `foundation/boot.ts`, `db/manager.ts`,
+`db/scope.ts`). Read from the code, for `APP_ENV=production`, `LOG_LEVEL=warning`, MySQL only,
+the two chirp routes and `/up`. "Rust" paths are under `laravel-rust-0.1.4/src` unless prefixed.
+
+| Per-request operation | Rust | Per request? | TS before | TS now |
+| --- | --- | --- | --- | --- |
+| Extensions: `Arc<Config>`, the encrypter (a clone of `Result<Encrypter, KeyError>`), an empty `AuthCache` (`Arc<Mutex<TypeMap>>`), the `RequestId` | `foundation/kernel.rs:90-92, 99` | Yes | None | `Extensions` map filled in the kernel (`kernel.ts`). The encrypter is `KeyError("missing")` — the benchmark sets no key — and no cipher is built. |
+| `WithServices`: `part::<Boot>()` (a `TypeMap` lookup), `Boot::run` (a clone of a `Shared` future that is already finished), then `Services` cloned into the extensions | `kernel.rs:59-61`; `foundation/boot.rs:34-36`; `context/mod.rs:540` | Yes | None | `app.part(Boot).run()`, awaited only while the boot is pending (a finished `Shared` polls to ready without yielding), then `extensions.insert(Services, …)`. The first request runs the boot's hooks, which build the `DatabaseManager` singleton. |
+| `RequestState::new`: origin, path and query copied, `Referer`, `X-Socket-ID`, `Cloud-Request-ID`, `X-Inertia`, the `RecordReports` extension, an input slot, an empty locals map | `core context/mod.rs:105-128` | Yes | The kernel read `Cloud-Request-ID` into the span scope; origin, path and query lived on the TS `RequestState` | `ContextRequest` (`context.ts`): the same five header reads and the extension lookup. |
+| `Context::new`: one `Arc<State>` — memo map, database routing `States`, the `context::add` values, locals, the request — plus the transaction and database-default captures | `core context/mod.rs:395-412` | Yes | `RequestScope.logged` (a `Map`) and a `WeakMap` of routing states keyed off the span scope | `Context.create` (`context.ts`). `context::add` values and routing states now live on it. |
+| `context.clone()` held by the `RequestLine`; another for the scope; another per response body (`InContext::wrap`, with its own `cutting_off()` receiver) | `kernel.rs:123, 138, 147`; `core context/body.rs:48-57` | Yes, three clones and two receivers | None | `context.clone()` ×3 and `cuttingOff()` ×2 (`kernel.ts`, `logged`). A `Shutdown` stage and `CutOff` receiver stand in for the watch channel; the biased cut-off check before the handler (`kernel.rs:140-143`) returns 503 when set. Nothing in this port sets the stage. |
+| `Context::scope`: the db defaults task-local, the restored transaction, then `CURRENT`, around the handler | `core context/mod.rs:254-262`; `core db/defaults.rs:28`, `db/callbacks.rs:131` | Yes | `requestScope` and `requestContext` only | `Context.scope` enters `defaultsScope`, `restoreTransaction`, then `CURRENT`, inside the span scope and the TS request state (`requestContext`, which routing reads). Five `AsyncLocalStorage` runs per request. |
+| `InContext::poll_frame`: span entered, `context.clone().sync_scope(…)`, cut-off polled, panic guard, inner poll | `core context/body.rs:64-87` | Yes, per poll — one for a `Full` buffer, one per frame for a stream | Stream bodies re-entered the span scope and `requestContext`; whole-buffer bodies were not re-entered | `entered` (`kernel.ts`) for every poll, including the whole-buffer hand-over. The panic guard has no JS counterpart. |
+| `Context::current()` for the paginator's `Urls::current`, then `request()` | `database pagination/mod.rs:151-165` | Yes, once per `paginate` | A resolver built `{origin, path, query}` from the TS request state | `Context.current()?.request()` through the existing `setRequestContextResolver` seam (no per-call object). `Context.current()` clones the handle and re-reads the transaction and defaults, as `mod.rs:208-217` does. |
+| `db::manager()`: `Context::expect` then `Services::built::<DatabaseManager>` | `database db.rs:786`; `core container/mod.rs:369-379`; `services.rs:268` | Yes, once per statement (`Builder::execution`, `execute.rs:1080`) | A module-level `db` facade | `manager()` in `db/manager.ts`. Outside a context it falls back to the facade (Rust panics there); see below. |
+| `default_connection_name`, `connection(name)`, `AnyConnection::new` | `database db.rs:575, 646, 658-678`; `defaults.rs:15`; `neutral.rs:152-170` | Yes, once per statement | None | `DatabaseManager.defaultConnectionName` / `connection` / `accepted`: the scope's default, then the registry lookup, then the PostgreSQL and MySQL scheme checks. |
+| `Entry::routing` | `database db.rs:469`; `core context/mod.rs:534`, `db/routing.rs:9` | Yes, once per statement | `WeakMap` lookup off the span scope | `routingState` now clones a `Context` handle and reads its `States` — the same two steps. |
+| `Context::current()` in route recording (evaluated in the `(&route.head, Context::current())` tuple whether or not the route has head metadata) | `http routing/table.rs:805` | Yes, once per matched request | — | **Not ported.** It lives in `http/router.ts`, which this change leaves alone. A `Context.current()` there would be the faithful call. |
+
+Per statement the feed runs the manager lookup and `routing` twice (3 statements → 6 context handles) plus
+the paginator's one and the route-recording one; detail runs 2 statements.
+
+**Where Rust is not exercised in this config:** `Context::building` and `BuildScope` (a factory
+mid-request: `DatabaseManager` is built at boot), `Context::fresh`/`of_application`, `once`, session and
+flash, `context::add_hidden`, `record_status` (`errors/mod.rs:479`, error pages only), `RecordReports`,
+`report`, and `Inject<T>` extraction (neither handler takes one).
+
+**Deviations**
+
+1. Outside a context, `db::manager()` here returns the module-level facade and queries still run;
+   Rust's panics. The `migrate` command and the database tests run outside a request. A request
+   always resolves through the manager.
+2. The container has instance, singleton and transient slots and `built`/`resolve`; it does not track
+   dependency cycles, `BuildScope`, contracts (`as = dyn Trait`), or providers.
+3. `context::add` stores the JS value; Rust serializes it to `serde_json::Value` and its `add_value` is
+   copy-on-write (`values.rs`).
+4. The request's `Extensions` hang off the context's `ContextRequest`, not the TS `RequestState`
+   (`http/state.ts`), which `router.ts` also constructs.
+5. A failed boot is a 500 `{"message":"Server Error"}` from the kernel.
+
 ## Request context and database integration
 
 `currentRequest()` from `@laravel-ts/framework/http` returns the active Fetch
@@ -188,9 +235,10 @@ const pattern = currentRoute()?.pattern;
 ```
 
 Foundation hands the origin, path and query to the DB paginator through
-`setRequestContextResolver`, which reads them off the request state — the
-parts of the kernel's single URL parse, as Rust's paginator reads
-`request.origin()` and `request.path()` off the request's own `Uri`. The
+`setRequestContextResolver`, which reads them off the task's `Context`
+(`Context.current()?.request()`) — the parts of the kernel's single URL parse,
+as Rust's paginator reads `request.origin()` and `request.path()` off the
+context's `RequestState` (`pagination/mod.rs:151`). The
 origin comes from `requestOrigin` (`request.rs::origin`):
 `X-Forwarded-Proto`/`X-Forwarded-Host` first (first comma-separated value,
 validated), then the `Host` header, then the URL, then `localhost` — and since

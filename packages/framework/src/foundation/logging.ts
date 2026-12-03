@@ -15,6 +15,7 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { parseEnv } from "node:util";
+import { Context } from "./context.ts";
 import {
   CACHE_TARGET,
   DB_TARGET,
@@ -317,8 +318,10 @@ function textLine(event: LogEvent, channel: Channel): string {
   }
   line += `${event.target}: `;
   line += textFields([...event.fields, ["message", event.message]], false);
-  if (scope) {
-    for (const [key, value] of scope.logged) line += ` ${contextKey(key)}=${JSON.stringify(value)}`;
+  // `WithContext` reads the values of `Context::current()` (`logging.rs`).
+  const values = Context.current()?.values().logged;
+  if (values) {
+    for (const [key, value] of values) line += ` ${contextKey(key)}=${JSON.stringify(value)}`;
   }
   return `${line}\n`;
 }
@@ -382,12 +385,13 @@ function jsonLine(event: LogEvent, channel: Channel): string {
         work.name = spanFields[spec.nameField];
         delete spanFields[spec.nameField];
       }
-      if (spec.object === "request" && scope.cloudRequestId !== undefined) {
+      const cloudRequestId = Context.current()?.request()?.cloudRequestId;
+      if (spec.object === "request" && cloudRequestId !== undefined) {
         if ("id" in spanFields) {
           work.id = spanFields.id;
           delete spanFields.id;
         }
-        work.cloud_request_id = scope.cloudRequestId;
+        work.cloud_request_id = cloudRequestId;
       }
       Object.assign(work, spanFields);
       const parent = line[spec.object];
@@ -400,7 +404,8 @@ function jsonLine(event: LogEvent, channel: Channel): string {
   }
   if (Object.keys(spans).length > 0) line.spans = spans;
   if (Object.keys(fields).length > 0) line.fields = fields;
-  if (scope && scope.logged.size > 0) line.context = Object.fromEntries(scope.logged);
+  const values = Context.current()?.values().logged;
+  if (values && values.size > 0) line.context = Object.fromEntries(values);
   return `${JSON.stringify(line)}\n`;
 }
 

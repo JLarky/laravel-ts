@@ -141,15 +141,11 @@ export function spanEnabled(level: Level, target: string, name: string): boolean
   return enabled;
 }
 
-/** The per-request scope: the request's span and its context values, kept in `AsyncLocalStorage`. */
+/** The per-request scope: the request's span, kept in `AsyncLocalStorage`. The `Context` (`foundation/context.ts`) holds the rest. */
 export interface RequestScope {
   span: Span;
   /** `RequestId::of`, computed once by the kernel and reused by the request-id middleware. */
   requestId: string;
-  /** The `Cloud-Request-ID` header, which a JSON line carries as `cloud_request_id`. */
-  cloudRequestId: string | undefined;
-  /** `context::add` values, which text lines append and JSON lines carry as `context`. */
-  logged: Map<string, unknown>;
 }
 
 export const requestScope = new AsyncLocalStorage<RequestScope>();
@@ -164,12 +160,7 @@ export function currentRequestId(): string | undefined {
   return requestScope.getStore()?.requestId;
 }
 
-/** `context::add`: record a value that every log line of the current request carries. */
-export function addContextValue(key: string, value: unknown): void {
-  const scope = requestScope.getStore();
-  if (!scope) throw new Error("laravel::context::add() needs a request scope");
-  scope.logged.set(key, value);
-}
+export { addContextValue } from "./context.ts";
 
 /** Emit an event to the installed subscriber, as `tracing`'s macros do. */
 export function emitEvent(level: Level, target: string, fields: Array<[string, FieldValue]>, message: string): void {

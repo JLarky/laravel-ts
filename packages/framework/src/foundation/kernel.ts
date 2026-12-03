@@ -17,6 +17,9 @@ import { TrustProxies } from "../http/middleware/proxies.ts";
 import { requestIdOf } from "../http/request-id.ts";
 import { COMPLETE_BODY } from "../http/response.ts";
 import { rebuildRequest, NO_INPUT, type RequestState } from "../http/state.ts";
+import { Boot } from "./boot.ts";
+import { App, Context, ContextRequest, Extensions, type CutOff } from "./context.ts";
+import { Services } from "./container.ts";
 import {
   createSpan,
   DisplayValue,
@@ -36,12 +39,24 @@ import {
 /** `kernel.rs::CLIENT_CLOSED_REQUEST`: `499`, nginx's status for a client that left first. */
 const CLIENT_CLOSED_REQUEST = 499;
 
+/** The extension keys the kernel inserts (`kernel.rs:90-99`): `Arc<Config>`, the encrypter, `AuthCache`, `RequestId`. */
+const CONFIG = Symbol("Arc<Config>");
+const ENCRYPTER = Symbol("Result<Encrypter, KeyError>");
+const REQUEST_ID = Symbol("RequestId");
+
+/** `auth/guard.rs::AuthCache` (`guard.rs:126`): the request's cache of resolved guards, empty until an `Auth` fills it. */
+class AuthCache {
+  readonly values = new Map<unknown, unknown>();
+}
+
 export interface KernelOptions {
   /** `config.app.env`: outside local development the request line stays at debug level. */
   env: string;
   debug: boolean;
   /** `APP_URL`, whose host `TrustHosts` trusts outside `local` and `testing`. */
   appUrl: string;
+  /** `kernel.rs::Kernel::app`: the application every request's context is made of. */
+  app: App;
 }
 
 /**
@@ -51,7 +66,7 @@ export interface KernelOptions {
  */
 export function kernelHandler(
   stack: (state: RequestState) => Promise<Response>,
-  { env, debug, appUrl }: KernelOptions,
+  { env, debug, appUrl, app }: KernelOptions,
 ): (request: Request) => Promise<Response> {
   const proxies = new TrustProxies();
 
@@ -68,17 +83,19 @@ export function kernelHandler(
       fetch = rebuildRequest(fetch, url, fetch.headers);
     }
 
+    // What the kernel puts on the request before anything else sees it (`kernel.rs:90-92`).
+    const extensions = new Extensions();
+    extensions.insert(CONFIG, app.config);
+    extensions.insert(ENCRYPTER, app.encrypter);
+    extensions.insert(AuthCache, new AuthCache());
+
     const method = fetch.method;
     const id = requestIdOf(fetch.headers);
+    extensions.insert(REQUEST_ID, id);
     const origin = requestOrigin(fetch, url);
 
     const span = requestSpan(id, method, pathname, origin);
-    const scope: RequestScope = {
-      span,
-      requestId: id,
-      cloudRequestId: fetch.headers.get("cloud-request-id") ?? undefined,
-      logged: new Map(),
-    };
+    const scope: RequestScope = { span, requestId: id };
     const state: RequestState = {
       fetch,
       method,
@@ -92,9 +109,13 @@ export function kernelHandler(
       debug,
     };
 
+    // `kernel.rs:119`: the request's context, around the request's own state.
+    const context = Context.create(app, new ContextRequest(fetch.headers, pathname, state.query, origin, extensions));
+
     // Outside local development, the platform's access logs already record each request,
     // so the line is written at debug level there (`kernel.rs`, `RequestLine.quiet`).
     const line: RequestLine = {
+      context: context.clone(),
       span,
       method,
       path: pathname,
@@ -103,9 +124,34 @@ export function kernelHandler(
       status: CLIENT_CLOSED_REQUEST,
     };
 
-    // The request's span, context, and log line, around everything else.
-    return requestScope.run(scope, () => requestContext.run(state, async () => {
-      const response = await stack(state);
+    // `kernel.rs:137`: the receiver that says whether the server is cutting requests off.
+    const cutOff = context.cuttingOff();
+
+    // The request's span, context, and log line, around everything else. The span is entered
+    // outermost and the context inside it, as `kernel.rs:138` instruments the scoped future.
+    return requestScope.run(scope, () => requestContext.run(state, () => context.clone().scope(async () => {
+      // `kernel.rs:140-143`: a `biased` select polls the cut-off before the handler.
+      let response: Response;
+      if (cutOff.poll()) {
+        response = new Response("The server stopped before the request finished.", {
+          status: 503,
+          headers: { connection: "close" },
+        });
+      } else {
+        // `WithServices` (`kernel.rs:54-67`): the one boot every request awaits, then the
+        // request's services. A failed boot is the error's response.
+        let booted = true;
+        try {
+          const booting = app.part(Boot).run();
+          if (booting !== undefined) await booting;
+          extensions.insert(Services, app.services);
+        } catch {
+          booted = false;
+        }
+        response = booted
+          ? await stack(state)
+          : new Response('{"message":"Server Error"}', { status: 500, headers: { "content-type": "application/json" } });
+      }
 
       // `kernel.rs:156`: the response carries the request's ID unless it set its own.
       if (!response.headers.has("x-request-id")) response.headers.set("x-request-id", id);
@@ -129,7 +175,7 @@ export function kernelHandler(
         response.headers.set("content-length", "0");
       }
 
-      const outgoing = logged(response, line, scope, state, method !== "HEAD");
+      const outgoing = logged(response, line, scope, state, context, method !== "HEAD");
       if (method === "HEAD") {
         // The transport drops a HEAD response's body below the kernel, as hyper drops it
         // without polling: the line keeps the 499 of a body that was never read, and the
@@ -142,7 +188,7 @@ export function kernelHandler(
         });
       }
       return outgoing;
-    }));
+    })));
   };
 }
 
@@ -155,6 +201,8 @@ function trimTrailingSlashes(pathname: string): string {
 
 /** A request's summary line, written when the request ends (`kernel.rs::RequestLine`). */
 interface RequestLine {
+  /** `RequestLine::context` (`kernel.rs:123`): the request's context, kept until the line is written. */
+  context: Context;
   span: Span;
   method: string;
   path: string;
@@ -254,11 +302,23 @@ function logged(
   line: RequestLine,
   scope: RequestScope,
   state: RequestState,
+  context: Context,
   eager: boolean,
 ): Response {
   const status = response.status;
   const body = response.body;
-  if (body === null || (eager && COMPLETE_BODY in response)) {
+  // `InContext::wrap` (`body.rs:48`, `kernel.rs:147`): every response's body takes a clone of the
+  // context and its own receiver for the server's cut-off.
+  const inContext: InContext = { context: context.clone(), cutOff: context.cuttingOff() };
+  if (body === null) {
+    line.status = status;
+    dropRequestLine(line);
+    return response;
+  }
+  if (eager && COMPLETE_BODY in response) {
+    // The one poll that hands over the buffer (`body.rs:64-87`): the span entered, the context
+    // cloned and scoped again, and the cut-off polled before the inner body is.
+    entered(inContext, scope, state, () => {});
     line.status = status;
     dropRequestLine(line);
     return response;
@@ -300,13 +360,20 @@ function logged(
     // before it pulls again — the only promise on the path, with no `async`
     // wrapper or extra microtask layer between the pull and the frame.
     pull: () =>
-      requestScope.run(scope, () => requestContext.run(state, () => reader.read().then(frame, failed))),
+      entered(inContext, scope, state, (cutOff) => {
+        if (cutOff) {
+          // `body.rs:72-77`: the server stopped, so the body ends in an error.
+          void reader.cancel().catch(() => {});
+          return Promise.resolve(failed(new Error("the server stopped before the response was sent")));
+        }
+        return reader.read().then(frame, failed);
+      }),
     cancel: (reason) => {
       cancelled = true;
-      requestScope.run(scope, () => requestContext.run(state, () => {
+      entered(inContext, scope, state, () => {
         dropOnce();
         void reader.cancel(reason).catch(() => {});
-      }));
+      });
     },
   });
   return new Response(stream, {
@@ -314,4 +381,20 @@ function logged(
     statusText: response.statusText,
     headers: response.headers,
   });
+}
+
+/** `body.rs::InContext`: a response's body, with the context it re-enters whenever it is polled. */
+interface InContext {
+  context: Context;
+  cutOff: CutOff;
+}
+
+/**
+ * `InContext::poll_frame` (`body.rs:64-87`): enter the request's span, then a clone of its context
+ * (`sync_scope`: the db defaults, the transaction, the task-local), poll the cut-off, and only then
+ * run what the poll does. The request's own state is this port's extra scope (`requestContext`).
+ */
+function entered<T>(wrapped: InContext, scope: RequestScope, state: RequestState, poll: (cutOff: boolean) => T): T {
+  return requestScope.run(scope, () =>
+    requestContext.run(state, () => wrapped.context.clone().scope(() => poll(wrapped.cutOff.poll()))));
 }

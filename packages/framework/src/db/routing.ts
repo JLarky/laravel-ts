@@ -4,13 +4,12 @@
  * `db.rs:469-471`), which every query reads while acquiring its connection
  * (`query.rs::Source::acquire`, `query.rs:102-117`).
  *
- * The states live on the request's `Context` (`context/mod.rs:57`, `database_routing: States`);
- * this port keys them off the request scope the kernel enters (`foundation/telemetry.ts`
- * `requestScope`, the port of the request `Context`). Outside a request scope there is no
- * context, so there is no routing state — as `Context::current()` returns `None` outside one.
+ * The states live on the request's `Context` (`context/mod.rs:57`, `database_routing: States`),
+ * which `foundation/context.ts` ports. Outside a context there is no routing state — as
+ * `Context::current()` returns `None` outside one.
  */
 
-import { requestScope } from "../foundation/telemetry.ts";
+import { Context } from "../foundation/context.ts";
 
 /** `routing.rs::RoutingState`: one connection's read/write decisions for one request. */
 export class RoutingState {
@@ -34,28 +33,31 @@ export class RoutingState {
   }
 }
 
-/** `routing.rs::States`, one per request `Context`, keyed by connection id. */
-const states = new WeakMap<object, Map<number, RoutingState>>();
+/**
+ * `routing.rs::States` (`routing.rs:5-17`), one per request `Context`, keyed by connection id.
+ * `get` locks the map, creates the state on first use and clones its `Arc`.
+ */
+export class States {
+  readonly #states = new Map<number, RoutingState>();
+
+  get(id: number): RoutingState {
+    let state = this.#states.get(id);
+    if (state === undefined) {
+      state = new RoutingState();
+      this.#states.set(id, state);
+    }
+    return state;
+  }
+}
 
 /** The single connection this slice registers has a fixed identity (`db.rs::Entry::id`). */
 export const CONNECTION_ID = 1;
 
 /**
  * `Context::current().map(|context| context.database_routing(id))` (`db.rs:469`): the request's
- * routing state for `id`, created on first use. `undefined` outside a request scope.
+ * routing state for `id`, created on first use. `undefined` outside a context, as `Context::current()`
+ * returns `None` there. `Context.current()` is a new handle on the context each time, as in Rust.
  */
 export function routingState(id: number): RoutingState | undefined {
-  const scope = requestScope.getStore();
-  if (!scope) return undefined;
-  let byId = states.get(scope);
-  if (!byId) {
-    byId = new Map();
-    states.set(scope, byId);
-  }
-  let state = byId.get(id);
-  if (!state) {
-    state = new RoutingState();
-    byId.set(id, state);
-  }
-  return state;
+  return Context.current()?.databaseRouting(id);
 }
