@@ -24,8 +24,47 @@ export class HttpError extends Error {
  */
 export const COMPLETE_BODY = Symbol("laravel.completeBody");
 
+/**
+ * `Error::into_response` (`errors/report.rs:169`): a status and an empty body, with the
+ * error stashed for the response boundary to render. The boundary removes it.
+ */
+export const PENDING_ERROR = Symbol("laravel.pendingError");
+
+/** `file.rs` `PendingFile`. The boundary removes it; this slice never sets it. */
+export const PENDING_FILE = Symbol("laravel.pendingFile");
+
+/** `storage/web.rs` `PendingStorage`. The boundary removes it; this slice never sets it. */
+export const PENDING_STORAGE = Symbol("laravel.pendingStorage");
+
+export function pendingError(error: unknown): Response {
+  const status = error instanceof HttpError ? error.status : 500;
+  const response = new Response(null, { status });
+  Object.defineProperty(response, PENDING_ERROR, { value: error });
+  return response;
+}
+
 export function json(value: unknown, status = 200): Response {
-  return textResponse(JSON.stringify(value), "application/json", status);
+  // `Json::into_response` (`http/json.rs:58`) is `serde_json::to_vec` on the typed
+  // value — the paginator's `Page` struct (`pagination/mod.rs:552`) and the model's
+  // derived `Serialize` — not a `serde_json::Value`. `JSON.stringify` is that write:
+  // it calls `toJSON` (`Serialize`) and emits the same compact bytes.
+  let body: string;
+  try {
+    const encoded = JSON.stringify(value);
+    if (encoded === undefined) throw new TypeError("the value could not be serialized");
+    body = encoded;
+  } catch (error) {
+    // `json.rs:64`: a value that cannot be serialized becomes a 500 the boundary renders.
+    return pendingError(error);
+  }
+  // `Vec<u8>::into_response` sets `application/octet-stream`, then the
+  // `([(CONTENT_TYPE, application/json)], body)` tuple (`json.rs:60`,
+  // `into_response.rs:263`) replaces that type. `content-length` is not set here;
+  // hyper frames a `Full` body from its length, and `textResponse` does that so the
+  // bytes match.
+  const response = textResponse(body, "application/octet-stream", status);
+  response.headers.set("content-type", "application/json");
+  return response;
 }
 
 function textResponse(body: string, contentType: string, status: number): Response {

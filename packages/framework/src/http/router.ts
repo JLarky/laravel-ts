@@ -5,7 +5,8 @@ import { apiMiddleware, webMiddleware } from "./middleware/groups.ts";
 import { contentLengthOverLimit, LimitBody, LimitUploads, Timeout, DEFAULT_TIMEOUT_MS } from "./middleware/limits.ts";
 import { compileMiddleware, type Middleware, type Next } from "./pipeline.ts";
 import { requestOrigin } from "./context.ts";
-import { HttpError, renderError } from "./response.ts";
+import { extractArguments, intoHttp, responseBoundary } from "./handler.ts";
+import { HttpError, pendingError, renderError } from "./response.ts";
 import type { RequestState } from "./state.ts";
 
 export interface RouteModel<T = unknown> {
@@ -210,22 +211,34 @@ function compileRoute(route: Route): void {
 }
 
 async function invoke(route: Route, state: RequestState): Promise<Response> {
+  // `table.rs:731-734`: the boundary wraps the timeout, which wraps the handler.
+  return responseBoundary(state, route.api, () => enforceTimeout(route, state));
+}
+
+/**
+ * `limits.rs:339` `enforce`. A timeout becomes `Error::into_response()` (`:353`), a
+ * pending error the boundary renders, not a rendered body of its own. A handler or
+ * extractor that throws propagates to the boundary's `catch_unwind`.
+ */
+async function enforceTimeout(route: Route, state: RequestState): Promise<Response> {
   const timeoutMs = stateTimeout(route);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const work = runHandler(route, state);
     if (timeoutMs === null) return await work;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new HttpError(503, state.debug
-        ? `the request took longer than ${timeoutMs / 1000}s to handle`
-        : "Server Error")), timeoutMs);
+    const timeout = new Promise<Response>((resolve) => {
+      timer = setTimeout(() => resolve(pendingTimeout(state, timeoutMs)), timeoutMs);
     });
     return await Promise.race([work, timeout]);
-  } catch (error) {
-    return renderError(error, state.fetch, route.api, state.debug);
   } finally {
     clearTimeout(timer);
   }
+}
+
+function pendingTimeout(state: RequestState, timeoutMs: number): Response {
+  return pendingError(new HttpError(503, state.debug
+    ? `the request took longer than ${timeoutMs / 1000}s to handle`
+    : "Server Error"));
 }
 
 function stateTimeout(route: Route): number | null {
@@ -233,12 +246,6 @@ function stateTimeout(route: Route): number | null {
 }
 
 async function runHandler(route: Route, state: RequestState): Promise<Response> {
-  const params: Record<string, unknown> = Object.create(null);
-  for (const [name, value] of state.route?.params ?? []) params[name] = value;
-  for (const [name, model] of route.bindings) {
-    const bound = await model.resolveRouteBinding(params[name] as string);
-    if (bound === null) throw new HttpError(404);
-    params[name] = bound;
-  }
-  return route.handler(params, state.fetch);
+  const params = await extractArguments(state, route.parameterNames, route.bindings);
+  return intoHttp(await route.handler(params, state.fetch));
 }
