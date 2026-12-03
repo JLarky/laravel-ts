@@ -5,6 +5,7 @@ import { DatabaseManager } from "../db/manager.ts";
 import { httpHandler } from "../http/middleware.ts";
 import { Router } from "../http/router.ts";
 import { serve } from "../runtime/serve.ts";
+import { superviseIfRequested } from "../runtime/supervise.ts";
 import { Boot } from "./boot.ts";
 import { loadConfig, type AppConfig, type DatabaseEnv } from "./config.ts";
 import { App, Context } from "./context.ts";
@@ -104,6 +105,9 @@ export class Application {
     initLogging();
     const [command, ...flags] = args;
     if (command === "serve" && flags.length === 0) {
+      // The supervisor must not open a pool of its own; only the children serve and connect.
+      const maxConnections = configFromEnv(this.config.database).maxConnections;
+      if (await superviseIfRequested(maxConnections)) return;
       this.#configureDatabase();
       await serve(this.handle, this.config.host, this.config.port);
       return;

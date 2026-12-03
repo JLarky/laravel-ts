@@ -1,6 +1,9 @@
+import { reusePortEnabled } from "./supervise.ts";
+
 interface ServeOptions {
   hostname: string;
   port: number;
+  reusePort?: boolean;
 }
 
 type Handler = (request: Request) => Promise<Response>;
@@ -18,7 +21,15 @@ export async function serve(handle: Handler, hostname: string, port: number): Pr
   const { Bun, Deno } = globalThis as NativeRuntimes;
   let boundPort: number;
   if (Bun) {
-    boundPort = Bun.serve({ hostname, port, fetch: handle, idleTimeout: 0 }).port;
+    // `reusePort` only on a supervised child. Omitting it keeps the single-process bind unchanged.
+    const reusePort = reusePortEnabled();
+    boundPort = Bun.serve({
+      hostname,
+      port,
+      fetch: handle,
+      idleTimeout: 0,
+      ...(reusePort ? { reusePort: true } : {}),
+    }).port;
   } else if (Deno) {
     boundPort = Deno.serve({ hostname, port, onListen: () => {} }, handle).addr.port;
   } else {

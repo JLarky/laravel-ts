@@ -276,6 +276,16 @@ merged `DB_*` and `DATABASE_URL` values. `migrate [--force]` invokes the DB
 package's `runMigrations` and closes the pool. In production, `--force`
 bypasses the interactive confirmation.
 
+`WEB_CONCURRENCY` (default 1) is a Bun-only serve option. At 1 the process calls
+`Bun.serve` exactly as before, with no `reusePort`. Above 1, on Linux, the
+parent does not open a database pool: it `Bun.spawn`s that many children, restarts
+a child that exits, and forwards `SIGINT` / `SIGTERM` (shutdown) and `SIGHUP`.
+Each child binds the same address with `reusePort: true`, which load-balances
+only on Linux, and receives `DB_MAX_CONNECTIONS / N` connections (at least 1).
+The shares sum to the configured pool unless N is greater than the pool, in
+which case each child still gets one connection. Node and Deno ignore the
+variable. Rust stays one process; tokio already schedules across cores.
+
 ## Verification
 
 Run from `laravel-ts/` after adding `~/.local/share/mise/shims` to `PATH`.
