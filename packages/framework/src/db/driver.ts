@@ -38,6 +38,8 @@ export interface ConnectionConfig {
   database: string;
   /** Pool size, `DB_MAX_CONNECTIONS` (default 20). */
   maxConnections: number;
+  /** The SQL dialect (`config::database::Source::is_mariadb`): MariaDB when the URL names it. */
+  dialect?: "mysql" | "mariadb";
 }
 
 export type { Timestamp };

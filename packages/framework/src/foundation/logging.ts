@@ -460,6 +460,13 @@ class ChannelSubscriber implements Subscriber {
       channelEnabled(channel, { kind: "event", target, name: "", level })
     );
   }
+
+  /** A span callsite's interest: work spans are retained, operation spans never recorded. */
+  spanEnabled(level: Level, target: string, name: string): boolean {
+    return this.#channels.some((channel) =>
+      channelEnabled(channel, { kind: "span", target, name, level })
+    );
+  }
 }
 
 /** Build the subscriber that `init_logging` installs, with the given writer per destination. */

@@ -114,7 +114,10 @@ export class Builder<T = Row> {
     const rows = await db.query(sql, params);
     if (!this.#model) return rows as T[];
     const model = this.#model;
-    const models = rows.map((row) => model.hydrate(row));
+    // The query's rows carry the connection they were read from, as Rust's `RowReader` does
+    // (`query.rs::row_reader`, one connection name per query, cloned into every model).
+    const connection = db.name;
+    const models = rows.map((row) => model.hydrate(row, connection));
     for (const relation of this.#relations) await relation.eagerLoad(model, models);
     return models as T[];
   }

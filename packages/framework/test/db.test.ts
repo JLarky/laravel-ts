@@ -9,8 +9,14 @@ import {
   runMigrations,
   setRequestContextResolver,
   Model,
+  beforeExecuting,
+  listen,
+  type QueryInfo,
   type RequestContext,
 } from "../src/db/index.ts";
+import { cloneModel } from "../src/db/model.ts";
+import { RoutingState, routingState } from "../src/db/routing.ts";
+import { requestScope, Span } from "../src/foundation/telemetry.ts";
 import { Author, Chirp } from "../../../app/models/index.ts";
 import { migrations } from "../../../app/database/migrations/index.ts";
 
@@ -250,4 +256,102 @@ test("Model is usable standalone", () => {
     static override table = "things";
   }
   assert.equal(JSON.stringify(Thing.hydrate({ a: 1, b: null })), '{"a":1,"b":null}');
+});
+
+test("every query builds a QueryInfo and dispatches it, with no listener registered", async () => {
+  // `query.rs::start` builds the info and `query.rs::767` records it on every query, even when
+  // nothing listens; registering one makes the same dispatch observable.
+  const infos: QueryInfo[] = [];
+  listen((info) => infos.push(info));
+  await feed("");
+
+  assert.equal(infos.length, 3, "count, page, and eager load");
+  assert.deepEqual(
+    infos.map((info) => [info.read, info.connection, info.driver]),
+    Array.from({ length: 3 }, () => [true, "mysql", "mysql"]),
+  );
+  assert.deepEqual(
+    infos.map((info) => info.sql),
+    [
+      "SELECT COUNT(*) AS aggregate FROM `chirps`",
+      "SELECT * FROM `chirps` ORDER BY `id` DESC LIMIT 50 OFFSET 0",
+      "SELECT * FROM `authors` WHERE `id` IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ],
+  );
+  // One `Binding` per bound value: the page query binds none, the eager load ten
+  // (`query.rs::push`, one per `bind`), each with its type and never its value.
+  assert.deepEqual(infos.map((info) => info.bindings.map((binding) => binding.typeName)), [[], [], Array(10).fill("number")]);
+  assert.ok(infos.every((info) => info.elapsed >= 0));
+  assert.ok(infos.every((info) => info.joinedTransaction === false));
+
+  // A query inside a transaction reports that it joined one.
+  await db.transaction(async () => {
+    const before = infos.length;
+    await db.query("SELECT COUNT(*) AS aggregate FROM `authors`");
+    assert.equal(infos.length, before + 1);
+    assert.equal(infos.at(-1)!.joinedTransaction, true);
+  });
+});
+
+test("before_executing guards run before the query acquires its connection", async () => {
+  const seen: string[] = [];
+  const seenSql: string[] = [];
+  beforeExecuting((info) => {
+    seen.push("before");
+    seenSql.push(info.sql);
+  });
+  listen((info) => seen.push("record:" + info.sql));
+  await db.table("authors").where("id", 3).first();
+  // `query.rs::start` runs the guards before `Source::acquire`, and `run_query` records after.
+  assert.deepEqual(seen, ["before", "record:SELECT * FROM `authors` WHERE `id` = ? LIMIT 1"]);
+  assert.equal(seenSql[0], "SELECT * FROM `authors` WHERE `id` = ? LIMIT 1");
+});
+
+test("models carry the connection they were read from, which clones keep", async () => {
+  const chirp = await Chirp.find(7);
+  // `model-macros/src/model.rs:634` records the connection per model; it never serialises.
+  assert.equal((chirp as unknown as { __connection?: string }).__connection, "mysql");
+  assert.equal("__connection" in chirp, true);
+  assert.equal(JSON.stringify(chirp).includes("__connection"), false);
+  const clone = cloneModel(chirp);
+  assert.equal((clone as unknown as { __connection?: string }).__connection, "mysql");
+  assert.equal(JSON.stringify(clone), JSON.stringify(chirp));
+});
+
+test("eager loading gives parents sharing a key copies of the related model", async () => {
+  // `relation.rs::distribute` (relation.rs:1921): the last parent holding a key takes the model
+  // the query hydrated; every earlier one gets a clone.
+  const page = await feed("");
+  const data = page.toJSON().data as unknown as Array<{ author_id: number; author?: Author }>;
+  const first = data[0]!;
+  const second = data[10]!;
+  assert.equal(first.author_id, second.author_id);
+  assert.ok(first.author !== second.author, "parents sharing a key hold distinct models");
+  assert.ok(first.author instanceof Author && second.author instanceof Author);
+  // The clones keep the connection the eager-load query read from.
+  assert.equal((first.author as unknown as { __connection?: string }).__connection, "mysql");
+  assert.equal((second.author as unknown as { __connection?: string }).__connection, "mysql");
+  // All fifty parents still hold an author, and the JSON is unchanged.
+  assert.equal(data.every((chirp) => chirp.author instanceof Author), true);
+});
+
+test("a write inside a request marks the connection's routing state", async () => {
+  // `query.rs::728-732`: `Access::Write` marks the state before the statement runs. Reads never
+  // mark it, and outside a request scope there is no routing state to resolve.
+  const scope = {
+    span: new Span("info", "laravel::request", "request", []),
+    requestId: "test",
+    cloudRequestId: undefined,
+    logged: new Map(),
+  };
+  await requestScope.run(scope, async () => {
+    const read = routingState(db.id);
+    assert.ok(read instanceof RoutingState);
+    assert.equal(read.modified, false);
+    await db.query("SELECT COUNT(*) AS aggregate FROM `authors`");
+    assert.equal(routingState(db.id)!.modified, false, "a read doesn't mark the state");
+    await db.execute("DELETE FROM authors WHERE id = 999");
+    assert.equal(routingState(db.id)!.modified, true, "a write marks the state before it runs");
+  });
+  assert.equal(routingState(db.id), undefined, "outside a request there is no routing state");
 });

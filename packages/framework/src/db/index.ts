@@ -10,6 +10,16 @@ export { Schema, Blueprint, ColumnDefinition, ForeignKeyDefinition } from "./sch
 export { runMigrations, defineMigrations, type Migration, type Migrations, type MigrateOptions } from "./migrations.ts";
 export type { Timestamp } from "./timestamp.ts";
 export {
+  beforeExecuting,
+  bindingOf,
+  listen,
+  type BeforeQuery,
+  type Binding,
+  type QueryInfo,
+  type QueryListener,
+  type SqlDriver,
+} from "./diagnostics.ts";
+export {
   setRequestContextResolver,
   runWithRequestContext,
   currentRequest,

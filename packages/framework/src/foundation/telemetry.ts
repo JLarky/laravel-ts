@@ -62,13 +62,24 @@ export interface Subscriber {
    * interest, which a disabled `tracing::debug!` checks before it builds its fields and message.
    */
   eventEnabled(level: Level, target: string): boolean;
+  /**
+   * Would any channel record a span at this level and target? The answer becomes the span
+   * callsite's interest, which `tracing` caches per callsite and checks before it builds the
+   * span's fields — a never-interested callsite builds a span with no inner id, whose `record`
+   * does nothing (`tracing`'s `__disabled_span`).
+   */
+  spanEnabled(level: Level, target: string, name: string): boolean;
 }
 
 let subscriber: Subscriber | undefined;
 
+/** Each span callsite's cached interest (`tracing_core::callsite`'s `Interest`), per (level, target, name). */
+const spanInterest = new Map<string, boolean>();
+
 /** Installs (or removes) the process's subscriber, as `tracing::subscriber::set_global_default` does. */
 export function setSubscriber(next?: Subscriber): void {
   subscriber = next;
+  spanInterest.clear();
 }
 
 /** A span: a target, a name, a level, and fields that `record` can fill later. */
@@ -88,8 +99,12 @@ export class Span {
     for (const [fieldName, value] of fields) this.fields.set(fieldName, value);
   }
 
+  /** Whether the callsite's interest was never: a disabled span records nothing. */
+  disabled = false;
+
   /** `Span::record`: set a field, then tell the subscriber so it appends to its formatted fields. */
   record(name: string, value: FieldValue): void {
+    if (this.disabled) return;
     this.fields.set(name, value);
     subscriber?.onSpanRecord(this, name, value);
   }
@@ -100,6 +115,30 @@ export function createSpan(level: Level, target: string, name: string, fields: A
   const span = new Span(level, target, name, fields);
   subscriber?.onSpanCreated(span);
   return span;
+}
+
+/**
+ * `tracing`'s disabled span: the callsite's cached interest is never, so the macro builds the
+ * span without its field values and without an id, and `record` does nothing
+ * (`tracing-0.1.44`'s `span!`, the `__disabled_span` branch).
+ */
+export function disabledSpan(level: Level, target: string, name: string): Span {
+  const span = new Span(level, target, name, []);
+  span.disabled = true;
+  return span;
+}
+
+/**
+ * `tracing`'s span callsite interest, cached until the subscriber changes: would any channel
+ * record a span of this level, target, and name?
+ */
+export function spanEnabled(level: Level, target: string, name: string): boolean {
+  const key = `${level}\0${target}\0${name}`;
+  const cached = spanInterest.get(key);
+  if (cached !== undefined) return cached;
+  const enabled = subscriber?.spanEnabled(level, target, name) ?? false;
+  spanInterest.set(key, enabled);
+  return enabled;
 }
 
 /** The per-request scope: the request's span and its context values, kept in `AsyncLocalStorage`. */
@@ -199,9 +238,10 @@ export class Summary {
  * `telemetry.rs::fail`: the only code that fails a span, recording its status. The
  * benchmark build has no `opentelemetry` feature, so this records `otel.status_code`
  * and nothing else — the summary's `error.type` and description reach an exporter
- * only with the feature.
+ * only with the feature, and a disabled span records nothing at all.
  */
-export function fail(span: Span, summary: Summary): void {
+export function fail(span: Span, summary?: Summary): void {
+  void summary;
   span.record("otel.status_code", "error");
 }
 

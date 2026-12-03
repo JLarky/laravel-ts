@@ -51,5 +51,6 @@ export function parseUrl(dsn: string): Omit<ConnectionConfig, "maxConnections"> 
     user: decodeURIComponent(url.username) || "root",
     password: decodeURIComponent(url.password),
     database: decodeURIComponent(url.pathname.replace(/^\//, "")),
+    dialect: url.protocol === "mariadb:" ? "mariadb" : "mysql",
   };
 }

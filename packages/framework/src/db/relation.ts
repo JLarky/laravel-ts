@@ -1,4 +1,4 @@
-import type { Model, ModelClass } from "./model.ts";
+import { cloneModel, type Model, type ModelClass } from "./model.ts";
 
 /** A relation declared as a static property of a model, e.g. `static author = belongsTo(() => Author)`. */
 export abstract class Relation {
@@ -42,21 +42,40 @@ export class BelongsTo extends Relation {
     const ownerKey = this.ownerKeyName ?? related.primaryKey;
     const foreignKey = this.foreignKeyName ?? `${name}_${ownerKey}`;
 
+    // `relation.rs::Definition::keys` (relation.rs:1901): the distinct parent keys, in order.
     const keys = new Set<unknown>();
     for (const parent of parents) {
       const key = (parent as unknown as Record<string, unknown>)[foreignKey];
       if (key !== null && key !== undefined) keys.add(key);
     }
 
+    // `relation.rs::related_rows` (relation.rs:2203): one query with every key bound. Its models
+    // are hydrated by the query itself, carrying the connection they were read from.
     const byKey = new Map<unknown, Model>();
     if (keys.size > 0) {
       const models = await related.query().whereIn(ownerKey, [...keys] as never[]).get();
       for (const model of models) byKey.set((model as unknown as Record<string, unknown>)[ownerKey], model);
     }
 
+    // `relation.rs::distribute` (relation.rs:1921): count the parents sharing each key, then walk
+    // them in order — every parent but the last one holding a key gets a copy of the related model,
+    // and the last one takes the model the query hydrated.
+    const sharing = new Map<unknown, number>();
     for (const parent of parents) {
       const key = (parent as unknown as Record<string, unknown>)[foreignKey];
-      const found = byKey.get(key);
+      if (key !== null && key !== undefined) sharing.set(key, (sharing.get(key) ?? 0) + 1);
+    }
+
+    for (const parent of parents) {
+      const key = (parent as unknown as Record<string, unknown>)[foreignKey];
+      let found: Model | undefined;
+      if (key !== null && key !== undefined) {
+        const remaining = (sharing.get(key) ?? 0) - 1;
+        sharing.set(key, remaining);
+        const row = byKey.get(key);
+        if (remaining === 0) byKey.delete(key);
+        found = row === undefined ? undefined : remaining === 0 ? row : cloneModel(row);
+      }
       if (!found) {
         throw new Error(`${owner.name}.${name}: no ${related.name} found for ${owner.table}.${foreignKey} = ${key}`);
       }

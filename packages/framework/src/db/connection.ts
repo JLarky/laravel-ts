@@ -2,6 +2,9 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { configFromEnv } from "./config.ts";
 import type { ConnectionConfig, Driver, ExecResult, Executor, Row, Value } from "./driver.ts";
 import { Builder } from "./builder.ts";
+import { Hooks, type SqlDriver } from "./diagnostics.ts";
+import { CONNECTION_ID, routingState } from "./routing.ts";
+import { runRead, runWrite } from "./query.ts";
 import { Schema } from "./schema.ts";
 
 export type DriverName = "mysql2" | "bun";
@@ -33,6 +36,13 @@ const transactions = new AsyncLocalStorage<Executor>();
 
 /** The database facade: one lazily created connection pool per process. */
 export class Database {
+  /** `db.rs::Entry::name`: the name the connection is registered under. */
+  readonly name = processEnv().DB_CONNECTION ?? "mysql";
+  /** `db.rs::Entry::id`: the identity a request's routing state is keyed by. */
+  readonly id = CONNECTION_ID;
+  /** `db.rs::Entry::diagnostics`: this connection's query hooks. */
+  readonly hooks = new Hooks();
+
   #driver?: Promise<Driver>;
   #config?: ConnectionConfig;
   #name?: DriverName;
@@ -60,12 +70,33 @@ export class Database {
     return transactions.getStore() ?? (await this.driver());
   }
 
-  async query(sql: string, params?: readonly Value[]): Promise<Row[]> {
-    return (await this.executor()).query(sql, params);
+  /** `db.rs::Entry::driver`: MySQL, or MariaDB when the source names MariaDB. */
+  sqlDriver(): SqlDriver {
+    return this.config.dialect === "mariadb" ? "mariadb" : "mysql";
   }
 
+  /**
+   * Run a read, as `Query::run` does per query (`query.rs:682-770`): the `laravel::db` span, the
+   * `QueryInfo` with one `Binding` per bound value, the before-query guards, the request's
+   * routing state, the statement's elapsed time, and the listener dispatch.
+   */
+  async query(sql: string, params?: readonly Value[]): Promise<Row[]> {
+    return runRead(this, sql, params ?? []);
+  }
+
+  /** Run a statement on the writer, with the same per-query flow as {@link query}. */
   async execute(sql: string, params?: readonly Value[]): Promise<ExecResult> {
-    return (await this.executor()).execute(sql, params);
+    return runWrite(this, sql, params ?? []);
+  }
+
+  /** `Connection::joined` (`connection.rs:223`): the transaction this task's queries join. */
+  joinedTransaction(): Executor | undefined {
+    return transactions.getStore();
+  }
+
+  /** `Connection::lease`: the connection's own pool, without a transaction's override. */
+  pool(): Promise<Executor> {
+    return this.driver();
   }
 
   /** A query builder on `name` that returns plain rows. */
