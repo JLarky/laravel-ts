@@ -58,7 +58,7 @@ export class Parking {
     if (host !== 0) throw new Error("couldn't acquire a connection");
 
     const deadline = performance.now() + ACQUIRE_TIMEOUT_MS;
-    await withDeadline(deadline, this.#permits.acquire());
+    await this.#permits.acquire(deadline);
     if (this.#closed) {
       this.#permits.release();
       throw new Error("couldn't acquire a connection: pool closed");
@@ -68,7 +68,7 @@ export class Parking {
     if (parked) return this.#held(parked.connection, parked.leasedAt);
 
     try {
-      const connection = await withDeadline(deadline, this.#checkout());
+      const connection = await withDeadline(deadline, this.#checkout(), (late) => late.release());
       return this.#held(connection, performance.now());
     } catch (error) {
       this.#permits.release();
@@ -145,14 +145,32 @@ class Semaphore {
     this.#available = max;
   }
 
-  acquire(): Promise<void> {
+  /**
+   * Waits for a permit until `deadline`, like `timeout_at(deadline, semaphore.acquire())`: a free
+   * permit is taken without arming a timer (tokio polls the inner future first), and a waiter that
+   * times out leaves the queue, as dropping tokio's `Acquire` future does, so it never takes a
+   * permit after its caller has given up.
+   */
+  acquire(deadline: number): Promise<void> {
     if (this.#closed) return Promise.reject(new Error("couldn't acquire a connection: pool closed"));
     if (this.#available > 0) {
       this.#available -= 1;
       return Promise.resolve();
     }
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) return Promise.reject(new Error("couldn't acquire a connection"));
     return new Promise((resolve, reject) => {
-      this.#waiters.push((error) => (error ? reject(error) : resolve()));
+      const waiter = (error?: Error) => {
+        clearTimeout(timer);
+        if (error) reject(error);
+        else resolve();
+      };
+      const timer = setTimeout(() => {
+        const index = this.#waiters.indexOf(waiter);
+        if (index !== -1) this.#waiters.splice(index, 1);
+        reject(new Error("couldn't acquire a connection"));
+      }, remaining);
+      this.#waiters.push(waiter);
     });
   }
 
@@ -169,15 +187,38 @@ class Semaphore {
   }
 }
 
-/** `tokio::time::timeout_at`: the acquire loses when the deadline passes. */
-function withDeadline<T>(deadline: number, work: Promise<T>): Promise<T> {
+/**
+ * `tokio::time::timeout_at`: the work loses when the deadline passes. Dropping the future in Rust
+ * drops whatever it would have produced; a JS promise keeps running, so a result that arrives after
+ * the deadline goes to `abandon` (a late connection is released back to the driver, not leaked).
+ */
+function withDeadline<T>(deadline: number, work: Promise<T>, abandon: (late: T) => void): Promise<T> {
   const remaining = deadline - performance.now();
-  if (remaining <= 0) return Promise.reject(new Error("couldn't acquire a connection"));
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("couldn't acquire a connection")), remaining);
+  if (remaining <= 0) {
+    work.then(abandon, () => {});
+    return Promise.reject(new Error("couldn't acquire a connection"));
+  }
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      settled = true;
+      reject(new Error("couldn't acquire a connection"));
+    }, remaining);
+    work.then(
+      (value) => {
+        if (settled) return abandon(value);
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
   });
-  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }
 
 function unrefTimer(timer: ReturnType<typeof setInterval>): void {
