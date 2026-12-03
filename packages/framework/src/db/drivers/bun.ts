@@ -12,20 +12,14 @@ interface BunSql {
   // but not through the per-connection cache the tagged form uses, so the driver does not call it.
   unsafe(sql: string, params?: unknown[]): Promise<BunResult>;
   begin<T>(fn: (tx: BunSql) => Promise<T>): Promise<T>;
+  /** Check out one pooled connection. `release` returns it. */
+  reserve(): Promise<ReservedSql>;
   close(): Promise<void>;
   (strings: TemplateStringsArray, ...values: unknown[]): Promise<BunResult>;
 }
 
-function sqlOptions(config: ConnectionConfig, max: number): object {
-  return {
-    adapter: "mysql",
-    hostname: config.host,
-    port: config.port,
-    username: config.user,
-    password: config.password,
-    database: config.database,
-    max,
-  };
+interface ReservedSql extends BunSql {
+  release(): void;
 }
 
 function normalize(rows: Row[]): Row[] {
@@ -71,33 +65,21 @@ function executorOf(sql: BunSql): Executor {
 
 export class BunDriver implements Driver {
   readonly name = "bun" as const;
-  readonly #maxConnections: number;
   readonly #sql: BunSql;
   readonly #exec: Executor;
-  /**
-   * One leased handle per permitted connection for `Parking` to hold between statements. Queries
-   * still run on the shared `SQL` pool: tagged-template execution on `reserve()` or `SQL({ max: 1 })`
-   * is ~20–25% slower than on the pool at the same `max`, with no wire or JSON difference.
-   */
-  #leased?: HeldConnection[];
-  #idle?: HeldConnection[];
 
   constructor(config: ConnectionConfig) {
     const { SQL } = (globalThis as unknown as { Bun: { SQL: new (options: object) => BunSql } }).Bun;
-    this.#maxConnections = config.maxConnections;
-    this.#sql = new SQL(sqlOptions(config, config.maxConnections));
+    this.#sql = new SQL({
+      adapter: "mysql",
+      hostname: config.host,
+      port: config.port,
+      username: config.user,
+      password: config.password,
+      database: config.database,
+      max: config.maxConnections,
+    });
     this.#exec = executorOf(this.#sql);
-  }
-
-  #ensureLeasedHandles(): void {
-    if (this.#leased) return;
-    const exec = this.#exec;
-    this.#leased = Array.from({ length: this.#maxConnections }, () => ({
-      query: (sql, params) => exec.query(sql, params),
-      execute: (sql, params) => exec.execute(sql, params),
-      release: () => {},
-    }));
-    this.#idle = this.#leased.slice();
   }
 
   query(sql: string, params?: readonly Value[]) {
@@ -108,19 +90,15 @@ export class BunDriver implements Driver {
     return this.#exec.execute(sql, params);
   }
 
-  /** `Pool::acquire`: a handle `Parking` can park; the pool picks the MySQL connection per query. */
-  checkout(): Promise<HeldConnection> {
-    this.#ensureLeasedHandles();
-    const slot = this.#idle!.pop();
-    if (!slot) return Promise.reject(new Error("couldn't acquire a connection"));
-    const exec = this.#exec;
-    return Promise.resolve({
+  /** `Pool::acquire` via `Bun.SQL.reserve`: one connection, held until `release`. */
+  async checkout(): Promise<HeldConnection> {
+    const reserved = await this.#sql.reserve();
+    const exec = executorOf(reserved);
+    return {
       query: (sql, params) => exec.query(sql, params),
       execute: (sql, params) => exec.execute(sql, params),
-      release: () => {
-        this.#idle!.push(slot);
-      },
-    });
+      release: () => reserved.release(),
+    };
   }
 
   transaction<T>(fn: (tx: Executor) => Promise<T>): Promise<T> {
