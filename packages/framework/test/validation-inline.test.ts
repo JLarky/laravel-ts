@@ -1,7 +1,7 @@
 /**
  * Port of the `#[cfg(test)]` tests inside `laravel-rust-http-0.1.4/src/validation/`:
- * `invalid_input.rs` (2), `messages.rs` (1) and `typed.rs` (8, of which the five that test
- * Rust's type system or serde internals are listed as skipped in `HTTP_PARITY.md`).
+ * `invalid_input.rs` (2), `messages.rs` (1) and `typed.rs` (8, of which five are ported; the three that test
+ * Rust's type system or arbitrary-precision JSON are listed as skipped in `VALIDATION_PARITY.md`).
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

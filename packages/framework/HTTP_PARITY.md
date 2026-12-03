@@ -304,3 +304,15 @@ and Deno; give it `DATABASE_URL` when the database is not on the compose
 file's port. `conformance/run.ts` against a served app on each runtime is the
 end-to-end check; the served app needs `APP_URL` set to its own origin, as the
 benchmark's apps sit behind an edge with `APP_URL=http://edge`.
+
+## Methods and error rendering added for validation
+
+`Router` has `post`, `put`, `patch` and `delete` besides `get`, so a route can read a body. A path takes
+one route per method; `HEAD` selects the `GET` route; a path with no route for the method is 405 with
+an `Allow` listing the methods it has (still `GET,HEAD` for the chirper routes, which are unchanged).
+Neither answer records a current route.
+
+`renderError` asks an error that carries `[RENDER_ERROR]` to render itself before the generic page, as
+`errors/boundary.rs` consults the renderers registered for an error, and `expectsJson` is the
+`Request::expects_json` check it already ran, extracted. Validation's `InvalidInputError` is the one
+user (`VALIDATION_PARITY.md`). Nothing else changes: an error without the hook renders exactly as before.
