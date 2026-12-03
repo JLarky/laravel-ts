@@ -281,15 +281,13 @@ Skipped, with reason:
    `tx.query()`, `tx.execute()`) and `index.ts` exports `migrations` built by `defineMigrations({name: module})`
    instead of the `migrations!` macro scanning the directory.
 
-## Seams for the other workers
+## Request integration
 
-* **W1 → db (request context)**: call once at boot
-  `setRequestContextResolver(() => ({ origin, path, query }))` from `@laravel-ts/framework/db`, returning the
-  context of the request being handled (`undefined` outside one). Interface:
-  `interface RequestContext { origin: string; path: string; query: string }` where `origin` = `scheme://host[:port]`
-  (forwarded headers honoured), `path` = URL path, `query` = raw query string without `?`. Without a resolver the
-  db layer falls back to its own `AsyncLocalStorage` (`runWithRequestContext(ctx, fn)`).
-* **W1 → db (binding)**: `static resolveRouteBinding(value: string): Promise<Model | null>` on every `Model`.
-* **W1 → db (responses)**: `Model.toJSON()` and `Paginator.toJSON()`.
-* **W1 → db (migrate command)**: `runMigrations(migrations, { starting?(name) })` returns the number that ran;
-  `db.close()` ends the pool.
+The HTTP and DB layers meet in these four places, all in place:
+
+* The paginator reads the request from the task's `Context`
+  (`setRequestContextResolver(() => Context.current()?.request())` in `foundation/index.ts`).
+  `origin`, `path`, and `query` are the kernel's single URL parse.
+* `Model.resolveRouteBinding(value)` is the route-model lookup `find_at` memoizes on that context.
+* `Model.toJSON()` and `Paginator.toJSON()` are the JSON the handlers return.
+* `migrate` calls `runMigrations` and `db.close()`.

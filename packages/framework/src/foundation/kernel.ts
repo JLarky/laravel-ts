@@ -12,7 +12,8 @@
 // which only the testing layer and Laravel Cloud use.
 
 import { STATUS_CODES } from "node:http";
-import { requestContext, requestOrigin } from "../http/context.ts";
+import { requestOrigin } from "../http/context.ts";
+import { responseBoundary } from "../http/handler.ts";
 import { TrustProxies } from "../http/middleware/proxies.ts";
 import { requestIdOf } from "../http/request-id.ts";
 import { COMPLETE_BODY } from "../http/response.ts";
@@ -111,6 +112,9 @@ export function kernelHandler(
 
     // `kernel.rs:119`: the request's context, around the request's own state.
     const context = Context.create(app, new ContextRequest(fetch.headers, pathname, state.query, origin, extensions));
+    // The stack receives `state` as its argument, as the axum request is the service argument.
+    // Binding it here lets `currentRequest` and `currentRoute` read it off this context.
+    context.setHttpState(state);
 
     // Outside local development, the platform's access logs already record each request,
     // so the line is written at debug level there (`kernel.rs`, `RequestLine.quiet`).
@@ -129,7 +133,7 @@ export function kernelHandler(
 
     // The request's span, context, and log line, around everything else. The span is entered
     // outermost and the context inside it, as `kernel.rs:138` instruments the scoped future.
-    return requestScope.run(scope, () => requestContext.run(state, () => context.clone().scope(async () => {
+    return requestScope.run(scope, () => context.clone().scope(async () => {
       // `kernel.rs:140-143`: a `biased` select polls the cut-off before the handler.
       let response: Response;
       if (cutOff.poll()) {
@@ -138,19 +142,24 @@ export function kernelHandler(
           headers: { connection: "close" },
         });
       } else {
-        // `WithServices` (`kernel.rs:54-67`): the one boot every request awaits, then the
-        // request's services. A failed boot is the error's response.
-        let booted = true;
-        try {
-          const booting = app.part(Boot).run();
-          if (booting !== undefined) await booting;
-          extensions.insert(Services, app.services);
-        } catch {
-          booted = false;
-        }
-        response = booted
-          ? await stack(state)
-          : new Response('{"message":"Server Error"}', { status: 500, headers: { "content-type": "application/json" } });
+        // `kernel.rs:41`: the kernel's `ResponseBoundary`, outside `WithServices` and the
+        // middleware. Its success path clones the request parts on every request, including
+        // an unmatched path, before the stack runs. `api` is false: routing has not matched.
+        response = await responseBoundary(state, false, async () => {
+          // `WithServices` (`kernel.rs:54-67`): the one boot every request awaits, then the
+          // request's services. A failed boot is the error's response.
+          let booted = true;
+          try {
+            const booting = app.part(Boot).run();
+            if (booting !== undefined) await booting;
+            extensions.insert(Services, app.services);
+          } catch {
+            booted = false;
+          }
+          return booted
+            ? await stack(state)
+            : new Response('{"message":"Server Error"}', { status: 500, headers: { "content-type": "application/json" } });
+        });
       }
 
       // `kernel.rs:156`: the response carries the request's ID unless it set its own.
@@ -175,7 +184,7 @@ export function kernelHandler(
         response.headers.set("content-length", "0");
       }
 
-      const outgoing = logged(response, line, scope, state, context, method !== "HEAD");
+      const outgoing = logged(response, line, scope, context, method !== "HEAD");
       if (method === "HEAD") {
         // The transport drops a HEAD response's body below the kernel, as hyper drops it
         // without polling: the line keeps the 499 of a body that was never read, and the
@@ -188,7 +197,7 @@ export function kernelHandler(
         });
       }
       return outgoing;
-    })));
+    }));
   };
 }
 
@@ -301,7 +310,6 @@ function logged(
   response: Response,
   line: RequestLine,
   scope: RequestScope,
-  state: RequestState,
   context: Context,
   eager: boolean,
 ): Response {
@@ -318,7 +326,7 @@ function logged(
   if (eager && COMPLETE_BODY in response) {
     // The one poll that hands over the buffer (`body.rs:64-87`): the span entered, the context
     // cloned and scoped again, and the cut-off polled before the inner body is.
-    entered(inContext, scope, state, () => {});
+    entered(inContext, scope, () => {});
     line.status = status;
     dropRequestLine(line);
     return response;
@@ -360,7 +368,7 @@ function logged(
     // before it pulls again — the only promise on the path, with no `async`
     // wrapper or extra microtask layer between the pull and the frame.
     pull: () =>
-      entered(inContext, scope, state, (cutOff) => {
+      entered(inContext, scope, (cutOff) => {
         if (cutOff) {
           // `body.rs:72-77`: the server stopped, so the body ends in an error.
           void reader.cancel().catch(() => {});
@@ -370,7 +378,7 @@ function logged(
       }),
     cancel: (reason) => {
       cancelled = true;
-      entered(inContext, scope, state, () => {
+      entered(inContext, scope, () => {
         dropOnce();
         void reader.cancel(reason).catch(() => {});
       });
@@ -392,9 +400,9 @@ interface InContext {
 /**
  * `InContext::poll_frame` (`body.rs:64-87`): enter the request's span, then a clone of its context
  * (`sync_scope`: the db defaults, the transaction, the task-local), poll the cut-off, and only then
- * run what the poll does. The request's own state is this port's extra scope (`requestContext`).
+ * run what the poll does. The request state rides on that context; Rust enters no second task-local.
  */
-function entered<T>(wrapped: InContext, scope: RequestScope, state: RequestState, poll: (cutOff: boolean) => T): T {
+function entered<T>(wrapped: InContext, scope: RequestScope, poll: (cutOff: boolean) => T): T {
   return requestScope.run(scope, () =>
-    requestContext.run(state, () => wrapped.context.clone().scope(() => poll(wrapped.cutOff.poll()))));
+    wrapped.context.clone().scope(() => poll(wrapped.cutOff.poll())));
 }

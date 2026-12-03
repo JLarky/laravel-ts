@@ -13,12 +13,12 @@ import type { RequestState } from "./state.ts";
  * negotiated like any other — the `api` group's forced JSON starts inside routing, not here.
  */
 export function httpHandler(
-  dispatch: (request: Request) => Promise<Response>,
+  dispatch: (state: RequestState) => Promise<Response>,
 ): (state: RequestState) => Promise<Response> {
   const stack = globalMiddleware();
   return compileMiddleware(stack.entries, async (state) => {
     try {
-      return await dispatch(state.fetch);
+      return await dispatch(state);
     } catch (error) {
       return renderError(error, state.fetch, false, state.debug);
     }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { requestContext } from "./context.ts";
+import { App, Context } from "../foundation/context.ts";
+import type { AppConfig } from "../foundation/config.ts";
 import { currentRoute, json } from "./index.ts";
 import { httpHandler } from "./middleware.ts";
 import { resembles } from "./middleware/cors.ts";
@@ -13,6 +14,23 @@ import { compileMiddleware, type Middleware, type Next } from "./pipeline.ts";
 import { HttpError } from "./response.ts";
 import { Router } from "./router.ts";
 import { NO_INPUT, type RequestState } from "./state.ts";
+
+const requestApp = new App({
+  env: "production",
+  url: "http://localhost",
+  debug: false,
+  key: undefined,
+  database: {},
+  host: "0.0.0.0",
+  port: 8000,
+} satisfies AppConfig);
+
+/** The kernel binds the request on the context; these tests do the same so `currentRoute` can see it. */
+function inRequest<T>(state: RequestState, fn: () => T): T {
+  const context = Context.create(requestApp, undefined);
+  context.setHttpState(state);
+  return context.scope(fn);
+}
 
 function stateFor(request: Request, env = "production"): RequestState {
   const url = new URL(request.url);
@@ -224,16 +242,16 @@ test("route middleware runs after the route is recorded, and the web group stays
       return json({ id: currentRoute()?.params[0]?.[1] });
     });
 
-    const handle = httpHandler((request) => router.dispatch(request, false));
+    const handle = httpHandler((state) => router.dispatch(state));
 
     const widgetState = stateFor(new Request("http://localhost/widgets/7"));
-    const widget = await requestContext.run(widgetState, () => handle(widgetState));
+    const widget = await inRequest(widgetState, () => handle(widgetState));
     assert.equal(widget.status, 200);
     assert.deepEqual(seen, ["EncryptCookies", "StartSession", "PreventRequestForgery", "route"]);
 
     seen.length = 0;
     const chirpState = stateFor(new Request("http://localhost/api/v1/chirps/4"));
-    const chirp = await requestContext.run(chirpState, () => handle(chirpState));
+    const chirp = await inRequest(chirpState, () => handle(chirpState));
     assert.deepEqual(await chirp.json(), { id: "4" });
     assert.deepEqual(seen, ["api-handler"]);
     assert.equal(chirp.headers.get("x-frame-options"), "SAMEORIGIN");
@@ -257,7 +275,7 @@ test("a matched route is recorded before a 413, and route limits replace the def
     headers: { "content-length": "11", accept: "application/json" },
   });
   const state = stateFor(request);
-  const response = await requestContext.run(state, () => router.dispatch(request, false));
+  const response = await router.dispatch(state);
   assert.equal(response.status, 413);
   assert.equal(handlerRan, false);
   assert.equal(state.route?.pattern, "/chirps/{chirp}");
@@ -266,8 +284,8 @@ test("a matched route is recorded before a 413, and route limits replace the def
 
 test("SpoofMethods runs before routing and only rewrites POST into PUT, PATCH, or DELETE", async () => {
   const seen: string[] = [];
-  const stack = httpHandler(async (request) => {
-    seen.push(request.method);
+  const stack = httpHandler(async (state) => {
+    seen.push(state.method);
     return new Response(null);
   });
 
@@ -283,12 +301,12 @@ test("SpoofMethods runs before routing and only rewrites POST into PUT, PATCH, o
   seen.length = 0;
   const router = new Router();
   router.get("/up", () => new Response("up"));
-  const routed = httpHandler((request) => router.dispatch(request, false));
+  const routed = httpHandler((state) => router.dispatch(state));
   const notGetState = stateFor(new Request("http://localhost/up", {
     method: "POST",
     headers: { "x-http-method-override": "GET" },
   }), "testing");
-  const notGet = await requestContext.run(notGetState, () => routed(notGetState));
+  const notGet = await routed(notGetState);
   assert.equal(notGet.status, 405);
   assert.equal(notGet.headers.get("allow"), "GET,HEAD");
 });

@@ -108,13 +108,13 @@ Per request, after `WithCurrentRoute` and the empty `api` group:
 | Timeout | `limits.rs:339` `Enforce`, inside the boundary (`table.rs:731`) | both | `enforceTimeout`. A timeout is `Error::into_response()` (`limits.rs:353`): a pending error, which the boundary renders. |
 | Argument extraction | none for `index`. For `show`, axum `handler/mod.rs:238-255` then the blanket `FromRequest` (`axum-core extract/mod.rs:98-104`) which drops the body, then `Chirp::from_request_parts` (`model-macros model.rs:994`) → `__bind` → `find` (`routing/model.rs:132`) | detail only | `extractArguments`. `index` does not build a params object. `show` drops an unread body (a GET body is null), then `locate` (`model.rs:141`) and `find_at` (`:179`). |
 | `located` | copies the route params, finds `{chirp}`, and clears parents because the default `ScopedBindings::CustomKeys` (`router.rs:86`) does not scope a parameter with no field (`model.rs:163`) | detail | the same steps. No `{name:field}` route is registered, so the parent-scope search in `__find_in_route` is not reached. |
-| `once_for` | `context/once.rs:108`, called from `find_at`. Stores the `Result<Option<Chirp>>` on the request `Context` and returns a clone (`:154`) | detail | the same lookup, store, and clone. R5-context seam: the memo map sits on the request state until a `Context` owns `memos()`. The row `show` loads is the clone, so `chirp.load` does not change the memoized row. |
+| `once_for` | `context/once.rs:108`, called from `find_at`. Stores the `Result<Option<Chirp>>` on the request `Context` (`memos()`, `mod.rs:283`) and returns a clone (`:154`). `expect_for` is `Context::current()` (`once.rs:119`) | detail | the same lookup, store, and clone. The map is `Context.memos()`. The row `show` loads is the clone, so `chirp.load` does not change the memoized row. |
 | `or_abort(404)` | `error.rs:888` | detail, on a miss | `HttpError(404)`, rendered by the boundary |
 | Call the handler | the axum closure awaits it | both | `route.handler(params, request)`. The params object is the existing handler contract (`{ chirp }`); Rust passes the `Chirp` by value. |
 | `IntoResponse` | `handler.rs:85` / `:101`: `into_response().into_http()`, then axum's handler maps the body (`handler/mod.rs:217`). `Body::new` downcasts a body it already owns and copies no bytes | both | `intoHttp`. Identity for a `Response`, matching `into_response.rs:131` plus that downcast. |
 | `Json` | `http/json.rs:56-66`: `serde_json::to_vec` on the typed value, not a `serde_json::Value`. The bytes are the paginator's `Page` struct (`pagination/mod.rs:552`) and the model's derived `Serialize` (relations go through `serialize_entries`, `loaded.rs:248`, which writes a map into that serializer). The `(content-type, bytes)` tuple (`into_response.rs:263`) replaces the `application/octet-stream` that `Vec<u8>`'s `IntoResponse` set | both | `json()`. `JSON.stringify` calls `toJSON` and writes the same compact bytes; that is the language's `to_vec`, not a second structure. The octet-stream type is set and then replaced with `application/json`. `content-length` is hyper's framing of a `Full` body, set in `textResponse` so the wire bytes match. A value that cannot be serialized is a pending 500 (`json.rs:64`). |
 | `Result` | `into_response.rs:137`: `Ok` converts the `Json`, `Err` is `Error::into_response` | on failure | a thrown error or a pending error. `Error::into_response` (`errors/report.rs:169`) is an empty body plus `PendingError`. The boundary renders it with `renderError`, which is `json!({ "message" })` (`errors/mod.rs:437`) — a `Value`, unlike the success path. |
-| Kernel boundary | `foundation/kernel.rs:41` wraps the whole router in a second `ResponseBoundary`. Its success path clones parts again, before middleware | every request, including unmatched | Not ported. It lives in the kernel, which this change does not edit. Unmatched, method, and `413` responses are still rendered where they are produced. Their bytes are unchanged; the extra parts clone on those requests is the remaining gap. |
+| Kernel boundary | `foundation/kernel.rs:41` wraps the whole router in a second `ResponseBoundary`. Its success path clones parts again, before middleware | every request, including unmatched | Ported. `kernel.ts` calls `responseBoundary` around boot and the middleware stack, so unmatched, method, and `413` requests clone parts too. Those responses are still rendered where they are produced, and their bytes are unchanged. |
 
 Unmatched paths, method mismatches, and global rejections negotiate JSON from
 the request headers. A bare path under `/api/v1` does not make an unmatched
@@ -130,9 +130,8 @@ through `html::escape`). Rust's debug diagnostics page is outside the slice.
 wraps that in `Logged`, which writes the request's line when the body ends or
 fails, recording the response's status first; a body dropped unread keeps the
 line's `499`. The TS kernel wraps every body too (`foundation/kernel.ts`
-`logged`), and re-enters both request scopes — the span's and the request
-context's — on every pull, as `InContext::poll_frame` enters the span and the
-context (`context/body.rs:49-51`):
+`logged`), and re-enters the span and the request `Context` on every pull, as
+`InContext::poll_frame` enters the span and the context (`context/body.rs:49-51`):
 
 - A body the runtime hands over whole — `json()` and the error pages build
   theirs from one in-memory buffer, marked with `COMPLETE_BODY` — ends at
@@ -210,16 +209,17 @@ the two chirp routes and `/up`. "Rust" paths are under `laravel-rust-0.1.4/src` 
 | `RequestState::new`: origin, path and query copied, `Referer`, `X-Socket-ID`, `Cloud-Request-ID`, `X-Inertia`, the `RecordReports` extension, an input slot, an empty locals map | `core context/mod.rs:105-128` | Yes | The kernel read `Cloud-Request-ID` into the span scope; origin, path and query lived on the TS `RequestState` | `ContextRequest` (`context.ts`): the same five header reads and the extension lookup. |
 | `Context::new`: one `Arc<State>` — memo map, database routing `States`, the `context::add` values, locals, the request — plus the transaction and database-default captures | `core context/mod.rs:395-412` | Yes | `RequestScope.logged` (a `Map`) and a `WeakMap` of routing states keyed off the span scope | `Context.create` (`context.ts`). `context::add` values and routing states now live on it. |
 | `context.clone()` held by the `RequestLine`; another for the scope; another per response body (`InContext::wrap`, with its own `cutting_off()` receiver) | `kernel.rs:123, 138, 147`; `core context/body.rs:48-57` | Yes, three clones and two receivers | None | `context.clone()` ×3 and `cuttingOff()` ×2 (`kernel.ts`, `logged`). A `Shutdown` stage and `CutOff` receiver stand in for the watch channel; the biased cut-off check before the handler (`kernel.rs:140-143`) returns 503 when set. Nothing in this port sets the stage. |
-| `Context::scope`: the db defaults task-local, the restored transaction, then `CURRENT`, around the handler | `core context/mod.rs:254-262`; `core db/defaults.rs:28`, `db/callbacks.rs:131` | Yes | `requestScope` and `requestContext` only | `Context.scope` enters `defaultsScope`, `restoreTransaction`, then `CURRENT`, inside the span scope and the TS request state (`requestContext`, which routing reads). Five `AsyncLocalStorage` runs per request. |
-| `InContext::poll_frame`: span entered, `context.clone().sync_scope(…)`, cut-off polled, panic guard, inner poll | `core context/body.rs:64-87` | Yes, per poll — one for a `Full` buffer, one per frame for a stream | Stream bodies re-entered the span scope and `requestContext`; whole-buffer bodies were not re-entered | `entered` (`kernel.ts`) for every poll, including the whole-buffer hand-over. The panic guard has no JS counterpart. |
+| `Context::scope`: the db defaults task-local, the restored transaction, then `CURRENT`, around the handler | `core context/mod.rs:254-262`; `core db/defaults.rs:28`, `db/callbacks.rs:131` | Yes | `requestScope` and `requestContext` only | `Context.scope` enters `defaultsScope`, `restoreTransaction`, then `CURRENT`, inside the span scope. Four `AsyncLocalStorage` runs per request. The request state is a field of that context (`setHttpState`); the router receives it as its argument, and there is no second `requestContext` store. |
+| `InContext::poll_frame`: span entered, `context.clone().sync_scope(…)`, cut-off polled, panic guard, inner poll | `core context/body.rs:64-87` | Yes, per poll — one for a `Full` buffer, one per frame for a stream | Stream bodies re-entered the span scope and `requestContext`; whole-buffer bodies were not re-entered | `entered` (`kernel.ts`) for every poll, including the whole-buffer hand-over: the span scope and `context.clone().scope`. The panic guard has no JS counterpart. |
 | `Context::current()` for the paginator's `Urls::current`, then `request()` | `database pagination/mod.rs:151-165` | Yes, once per `paginate` | A resolver built `{origin, path, query}` from the TS request state | `Context.current()?.request()` through the existing `setRequestContextResolver` seam (no per-call object). `Context.current()` clones the handle and re-reads the transaction and defaults, as `mod.rs:208-217` does. |
 | `db::manager()`: `Context::expect` then `Services::built::<DatabaseManager>` | `database db.rs:786`; `core container/mod.rs:369-379`; `services.rs:268` | Yes, once per statement (`Builder::execution`, `execute.rs:1080`) | A module-level `db` facade | `manager()` in `db/manager.ts`. Outside a context it falls back to the facade (Rust panics there); see below. |
 | `default_connection_name`, `connection(name)`, `AnyConnection::new` | `database db.rs:575, 646, 658-678`; `defaults.rs:15`; `neutral.rs:152-170` | Yes, once per statement | None | `DatabaseManager.defaultConnectionName` / `connection` / `accepted`: the scope's default, then the registry lookup, then the PostgreSQL and MySQL scheme checks. |
 | `Entry::routing` | `database db.rs:469`; `core context/mod.rs:534`, `db/routing.rs:9` | Yes, once per statement | `WeakMap` lookup off the span scope | `routingState` now clones a `Context` handle and reads its `States` — the same two steps. |
-| `Context::current()` in route recording (evaluated in the `(&route.head, Context::current())` tuple whether or not the route has head metadata) | `http routing/table.rs:805` | Yes, once per matched request | — | **Not ported.** It lives in `http/router.ts`, which this change leaves alone. A `Context.current()` there would be the faithful call. |
+| `Context::current()` in route recording (evaluated in the `(&route.head, Context::current())` tuple whether or not the route has head metadata) | `http routing/table.rs:805` | Yes, once per matched request | — | Ported (`router.ts`, after the span records the route and before the body limit). These routes have no head metadata, so `head::change` does not run. `Context.current()` still clones the handle and re-reads the transaction and defaults. |
 
 Per statement the feed runs the manager lookup and `routing` twice (3 statements → 6 context handles) plus
-the paginator's one and the route-recording one; detail runs 2 statements.
+the paginator's one and the route-recording one. Detail runs 2 statements (4 handles) plus the
+route-recording one and `once_for`'s `Context::expect`.
 
 **Where Rust is not exercised in this config:** `Context::building` and `BuildScope` (a factory
 mid-request: `DatabaseManager` is built at boot), `Context::fresh`/`of_application`, `once`, session and
@@ -236,16 +236,20 @@ flash, `context::add_hidden`, `record_status` (`errors/mod.rs:479`, error pages 
 3. `context::add` stores the JS value; Rust serializes it to `serde_json::Value` and its `add_value` is
    copy-on-write (`values.rs`).
 4. The request's `Extensions` hang off the context's `ContextRequest`, not the TS `RequestState`
-   (`http/state.ts`), which `router.ts` also constructs.
+   (`http/state.ts`). The kernel builds that one state and the router receives it as its argument.
+   The same object is stored on the context (`setHttpState`) so `currentRequest` and `currentRoute`
+   can read it. Rust keeps the request as the service argument and has no such field; the field is
+   not a second task-local.
 5. A failed boot is a 500 `{"message":"Server Error"}` from the kernel.
 
 ## Request context and database integration
 
 `currentRequest()` from `@laravel-ts/framework/http` returns the active Fetch
 `Request` during binding and handler execution, or `undefined` outside a
-request. Node, Bun and Deno use `node:async_hooks` AsyncLocalStorage. The
-kernel parses the request's URL once and the state carries the normalized
-path, the origin, and the raw query.
+request. It reads the request state on the task's `Context` (`Context.current()`),
+the same task-local Rust enters; there is no second store. The kernel parses the
+request's URL once and the state carries the normalized path, the origin, and
+the raw query.
 
 ```ts
 import { currentRequest, currentRoute } from "@laravel-ts/framework/http";

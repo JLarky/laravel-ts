@@ -1,11 +1,15 @@
-import { AsyncLocalStorage } from "node:async_hooks";
-import type { MatchedRoute, RequestState } from "./state.ts";
+import { Context } from "../foundation/context.ts";
+import type { MatchedRoute } from "./state.ts";
 
-export const requestContext = new AsyncLocalStorage<RequestState>();
-
-/** The active Fetch request during routing, model binding, and handler execution. */
+/**
+ * The active Fetch request during routing, model binding, and handler execution.
+ *
+ * It is the request state on the task's `Context` (`Context::current()`), which the kernel binds
+ * before the stack runs. There is no second task-local: Rust passes the request through the
+ * service, and this reads the same object off the context that service already entered.
+ */
 export function currentRequest(): Request | undefined {
-  return requestContext.getStore()?.fetch;
+  return Context.current()?.httpState()?.fetch;
 }
 
 /**
@@ -18,7 +22,7 @@ export function currentRequest(): Request | undefined {
  * a request.
  */
 export function currentRoute(): MatchedRoute | undefined {
-  return requestContext.getStore()?.route;
+  return Context.current()?.httpState()?.route;
 }
 
 export type { MatchedRoute };

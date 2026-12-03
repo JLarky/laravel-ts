@@ -94,7 +94,7 @@ export class Application {
     app.services.singleton(DatabaseManager, () => new DatabaseManager([db], db.name));
     app.parts.set(Boot, new Boot([async () => void await app.services.resolve(DatabaseManager)]));
     this.handle = kernelHandler(
-      httpHandler((request) => router.dispatch(request, config.debug)),
+      httpHandler((state) => router.dispatch(state)),
       { env: config.env, debug: config.debug, appUrl: config.url, app },
     );
   }

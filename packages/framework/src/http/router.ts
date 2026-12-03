@@ -1,10 +1,9 @@
+import { Context } from "../foundation/context.ts";
 import { currentRequestSpan } from "../foundation/telemetry.ts";
-import { requestContext } from "./context.ts";
 import { PathTrie } from "./matchit.ts";
 import { apiMiddleware, webMiddleware } from "./middleware/groups.ts";
 import { contentLengthOverLimit, LimitBody, LimitUploads, Timeout, DEFAULT_TIMEOUT_MS } from "./middleware/limits.ts";
 import { compileMiddleware, type Middleware, type Next } from "./pipeline.ts";
-import { requestOrigin } from "./context.ts";
 import { extractArguments, intoHttp, responseBoundary } from "./handler.ts";
 import { HttpError, pendingError, renderError } from "./response.ts";
 import type { RequestState } from "./state.ts";
@@ -121,16 +120,18 @@ export class Router {
    * matched route records `http.route` before the body limit, route middleware,
    * and the handler.
    */
-  async dispatch(request: Request, debug = false): Promise<Response> {
-    const state = requestContext.getStore();
-    const path = state?.pathname ?? new URL(request.url).pathname;
-    const method = state?.method ?? request.method;
+  async dispatch(state: RequestState): Promise<Response> {
+    // The request arrives as the service argument, as axum's router is called with it.
+    // Path and method are the kernel's, including a method `SpoofMethods` rewrote.
+    const path = state.pathname;
+    const method = state.method;
+    const request = state.fetch;
     const matched = this.#table.at(path);
     if (matched === undefined) {
-      return renderError(new HttpError(404), request, false, debug);
+      return renderError(new HttpError(404), request, false, state.debug);
     }
-    if (method !== "GET" && method !== "HEAD") return methodNotAllowed(method, request, debug);
-    return dispatchMatched(matched.value, matched.params, request, debug);
+    if (method !== "GET" && method !== "HEAD") return methodNotAllowed(method, request, state.debug);
+    return dispatchMatched(matched.value, matched.params, state);
   }
 }
 
@@ -150,18 +151,18 @@ function methodNotAllowed(method: string, request: Request, debug: boolean): Res
  * recorded — then the route reaches the request's span and its state before
  * the route's middleware, its limits, and its handler run.
  */
-function dispatchMatched(route: Route, rawParams: string[], request: Request, debug: boolean): Promise<Response> {
+function dispatchMatched(route: Route, rawParams: string[], state: RequestState): Promise<Response> {
+  const request = state.fetch;
   const params: Array<readonly [string, string]> = [];
   for (const [index, name] of route.parameterNames.entries()) {
     try {
       params.push([name, decodeURIComponent(rawParams[index]!.replace(/%(?![\da-f]{2})/gi, "%25"))]);
     } catch {
-      return Promise.resolve(renderError(new HttpError(404), request, false, debug));
+      return Promise.resolve(renderError(new HttpError(404), request, false, state.debug));
     }
   }
 
-  const state = requestContext.getStore();
-  if (state) state.route = { pattern: route.path, params };
+  state.route = { pattern: route.path, params };
 
   // `routing/table.rs:797` records the matched route on the request's span before
   // the route's middleware and handler run, so the route reaches every later log line.
@@ -171,30 +172,18 @@ function dispatchMatched(route: Route, rawParams: string[], request: Request, de
     span.record("http.route", route.path);
   }
 
+  // `table.rs:805`: `(&route.head, Context::current())` evaluates `Context::current()` on every
+  // matched request, after the span records and before the route's limits. These routes have no
+  // head metadata, so `head::change` does not run; the clone and the task-local reads still do.
+  void Context.current();
+
   if (contentLengthOverLimit(request.headers, route.bodyLimit, route.uploadLimit)) {
     // Negotiated like Rust's `check_length` error, not forced to JSON by the API handler.
-    return Promise.resolve(renderError(new HttpError(413, "The POST data is too large."), request, false, debug));
+    return Promise.resolve(renderError(new HttpError(413, "The POST data is too large."), request, false, state.debug));
   }
 
   const run = route.compiled ?? ((current: RequestState) => invoke(route, current));
-  if (state) return run(state);
-  return run(detachedState(request, debug));
-}
-
-function detachedState(request: Request, debug: boolean): RequestState {
-  const url = new URL(request.url);
-  return {
-    fetch: request,
-    method: request.method,
-    pathname: url.pathname,
-    origin: requestOrigin(request, url),
-    query: url.search.slice(1),
-    requestId: "",
-    input: Object.create(null),
-    env: "production",
-    appUrl: "http://localhost",
-    debug,
-  };
+  return run(state);
 }
 
 function groupEntries(group: GroupName): readonly Middleware[] {

@@ -95,6 +95,34 @@ test("a route model is extracted once per request and the handler receives a clo
   assert.equal(lookups, 2);
 });
 
+test("concurrent bindings keep each request's model", async () => {
+  class Item {
+    readonly id: number;
+    constructor(id: number) {
+      this.id = id;
+    }
+    static async resolveRouteBinding(value: string): Promise<Item | null> {
+      await delay(1);
+      return new this(Number(value));
+    }
+    toJSON() {
+      return { id: this.id };
+    }
+  }
+  const routing = new Routing()
+    .api((route) => {
+      route.get("/items/{item}", ({ item }: { item: Item }) => json(item)).bind("item", Item);
+    })
+    .apiPrefix("/api/v1");
+  const handle = new Application(
+    { env: "production", url: "http://localhost", debug: false, key: undefined, database: {}, host: "0.0.0.0", port: 8000 },
+    routing.build(),
+  ).handle;
+  const responses = await Promise.all([1, 2, 3, 4].map((id) => handle(request(`/api/v1/items/${id}`))));
+  const bodies = await Promise.all(responses.map((response) => response.json()));
+  assert.deepEqual(bodies, [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }]);
+});
+
 test("binding misses and failures render JSON on a matched API route in production", async () => {
   const handle = fixture();
   const missing = await handle(request("/api/v1/chirps/999", { headers: { accept: "text/html" } }));

@@ -15,10 +15,11 @@
  * `Context::scope` (`mod.rs:254-262`) enters all three. This port's task-local is an
  * `AsyncLocalStorage`.
  *
- * Not ported, because nothing on the request path touches it and no field is observable: the
- * memo map's computations (`once`), `RecordReports`, build scopes of factories that run
- * mid-request, the application's reporter, clock and lottery. The fields exist where Rust
- * allocates them per request.
+ * Not ported, because nothing on the request path touches it and no field is observable:
+ * `RecordReports`, build scopes of factories that run mid-request, the application's reporter,
+ * clock and lottery. The fields exist where Rust allocates them per request. Model binding's
+ * `once_for` stores its lookup in `Memos` (`http/handler.ts`). That lookup does not use the
+ * `once` attribute's caller-location key, the 128-bit key hash, or the weak shared future.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -31,6 +32,7 @@ import {
   type Defaults,
 } from "../db/scope.ts";
 import type { Executor } from "../db/driver.ts";
+import type { RequestState } from "../http/state.ts";
 import type { AppConfig } from "./config.ts";
 import { Services, type ServiceKey } from "./container.ts";
 
@@ -146,9 +148,13 @@ export class Locals {
   }
 }
 
-/** `once.rs::Memos`: the values `once` computed in this context. */
-class Memos {
-  readonly values = new Map<unknown, unknown>();
+/**
+ * `once.rs::Memos`: the values `once_for` computed in this context (`mod.rs:283` `memos()`).
+ * One bucket per closure type — model binding uses the model — then the parameter key.
+ * Clones of a context share the map, and a different request has a different one.
+ */
+export class Memos {
+  readonly values = new Map<object, Map<string, Promise<unknown>>>();
 }
 
 /**
@@ -200,6 +206,12 @@ interface State {
   readonly values: Values;
   readonly locals: Locals;
   readonly request: ContextRequest | undefined;
+  /**
+   * The request state the middleware stack passes by argument. Rust moves the axum request
+   * through the service, so this is not a second task-local: `currentRequest` and `currentRoute`
+   * read it off the context the kernel already entered.
+   */
+  readonly http: { current: RequestState | undefined };
 }
 
 const CURRENT = new AsyncLocalStorage<Context>();
@@ -231,6 +243,7 @@ export class Context {
         values: new Values(),
         locals: new Locals(),
         request,
+        http: { current: undefined },
       },
       undefined,
       currentDefaults(),
@@ -327,6 +340,25 @@ export class Context {
   /** `Internals::database_routing` (`mod.rs:534`): the context's read/write routing for connection `id`. */
   databaseRouting(id: number): RoutingState {
     return this.#state.databaseRouting.get(id);
+  }
+
+  /** `Internals::memos` (`mod.rs:283`): the map `once_for` stores a lookup in. */
+  memos(): Memos {
+    return this.#state.memos;
+  }
+
+  /**
+   * The request state for this context. The kernel sets it once, before `scope`; clones share it.
+   * Rust does not have this field — the axum request is the service argument — and the router
+   * receives that argument directly. The field exists so `currentRequest` and `currentRoute` can
+   * see it without a task-local Rust does not enter.
+   */
+  setHttpState(state: RequestState): void {
+    this.#state.http.current = state;
+  }
+
+  httpState(): RequestState | undefined {
+    return this.#state.http.current;
   }
 }
 

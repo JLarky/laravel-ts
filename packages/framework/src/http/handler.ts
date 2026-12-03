@@ -1,4 +1,5 @@
 import { Model, cloneModel } from "../db/model.ts";
+import { Context } from "../foundation/context.ts";
 import {
   HttpError,
   PENDING_ERROR,
@@ -89,7 +90,7 @@ export async function extractArguments(
  */
 async function extractModel(state: RequestState, name: string, model: Binding): Promise<unknown> {
   const located = locate(state, name);
-  const found = await onceFor(state, model, located.param, located.parents, () =>
+  const found = await onceFor(model, located.param, located.parents, () =>
     model.resolveRouteBinding(located.param.value));
   // `Option::or_abort(404)` (`error.rs:888`). A database error was already stored by
   // `once_for` and rethrown above; a missing row is a 404.
@@ -133,18 +134,16 @@ function locate(state: RequestState, name: string): { param: Parameter; parents:
  * computes and stores the `Result`; a later call in the same request gets the stored
  * value. A thrown error is stored too: the model's `find` returns `Err`, it does not panic.
  *
- * R5-context seam: the map is `Context::memos()`. It hangs off the request state until
- * a `Context` owns it. Outside a request there is no state here; Rust panics, and the
- * router only binds inside a request.
+ * The map is `Context::memos()` (`once.rs:124`, `mod.rs:283`). `expect` is `Context::current()`
+ * (`once.rs:119`); outside a context Rust panics, and the router only binds inside a request.
  */
 async function onceFor(
-  state: RequestState,
   model: Binding,
   param: Parameter,
   parents: readonly Parameter[],
   compute: () => Promise<unknown>,
 ): Promise<unknown> {
-  const memos = state.memos ??= new Map();
+  const memos = Context.expect("laravel::once_for()").memos().values;
   let bucket = memos.get(model);
   if (bucket === undefined) {
     bucket = new Map();
@@ -193,9 +192,9 @@ export function intoHttp(response: Response): Response {
  * The route's response boundary (`errors/boundary.rs:73`), outside the timeout and
  * around the handler (`routing/table.rs:731-734`). On a response with no `PendingError`
  * it still clones the request parts, checks for a file or storage body, and looks for
- * the pending error. Those checks miss on the chirper 200s. The kernel wraps the whole
- * router in a second copy of this boundary (`foundation/kernel.rs:41`); that one is the
- * foundation layer and is not duplicated here.
+ * the pending error. Those checks miss on the chirper 200s. The kernel calls this again
+ * around boot and the middleware (`foundation/kernel.rs:41`), so an unmatched path pays
+ * for the parts clone too.
  */
 export async function responseBoundary(
   state: RequestState,

@@ -5,7 +5,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PathTrie } from "../src/http/matchit.ts";
-import { requestContext } from "../src/http/context.ts";
 import { currentRoute, json } from "../src/http/index.ts";
 import { Router } from "../src/http/router.ts";
 import { NO_INPUT, type RequestState } from "../src/http/state.ts";
@@ -76,7 +75,7 @@ test("an unmatched path is 404 and a wrong method is 405 with Allow, neither rec
   const request = new Request("http://localhost/chirps/1", { method: "POST", headers: { accept: "application/json" } });
 
   const state = stateFor(request);
-  const response = await requestContext.run(state, () => router.dispatch(request, false));
+  const response = await router.dispatch(state);
   assert.equal(response.status, 405);
   assert.equal(response.headers.get("allow"), "GET,HEAD");
   assert.deepEqual(await response.json(), { message: "Method Not Allowed" });
@@ -84,7 +83,7 @@ test("an unmatched path is 404 and a wrong method is 405 with Allow, neither rec
 
   const missing = new Request("http://localhost/nope");
   const missingState = stateFor(missing);
-  const notFound = await requestContext.run(missingState, () => router.dispatch(missing, false));
+  const notFound = await router.dispatch(missingState);
   assert.equal(notFound.status, 404);
   assert.equal(missingState.route, undefined);
   assert.equal(currentRoute(), undefined);
@@ -92,7 +91,7 @@ test("an unmatched path is 404 and a wrong method is 405 with Allow, neither rec
   // A matched path with OPTIONS is the 200 + Allow, as axum's method router answers it.
   const options = new Request("http://localhost/chirps/1", { method: "OPTIONS" });
   const optionsState = stateFor(options);
-  const plain = await requestContext.run(optionsState, () => router.dispatch(options, false));
+  const plain = await router.dispatch(optionsState);
   assert.equal(plain.status, 200);
   assert.equal(plain.headers.get("allow"), "GET,HEAD");
   assert.equal(optionsState.route, undefined);
@@ -103,7 +102,7 @@ test("HEAD uses the GET handler and a matched route is recorded", async () => {
   router.get("/chirps/{chirp}", () => json({ ok: true }));
   const request = new Request("http://localhost/chirps/7", { method: "HEAD" });
   const state = stateFor(request);
-  const response = await requestContext.run(state, () => router.dispatch(request, false));
+  const response = await router.dispatch(state);
   assert.equal(response.status, 200);
   assert.deepEqual(state.route?.params, [["chirp", "7"]]);
 });
