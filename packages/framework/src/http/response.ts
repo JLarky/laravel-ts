@@ -30,6 +30,18 @@ export const COMPLETE_BODY = Symbol("laravel.completeBody");
  */
 export const PENDING_ERROR = Symbol("laravel.pendingError");
 
+/**
+ * `errors/boundary.rs` hands an error to the renderers registered for it before the generic
+ * rendering. An error that carries this method renders itself: it returns the response, or
+ * `undefined` to fall through to the usual negotiated error page. `InvalidInput` is one
+ * (`validation/invalid_input.rs:render`), which is how a validation failure becomes a `422`.
+ */
+export const RENDER_ERROR = Symbol("laravel.renderError");
+
+export interface RendersItself {
+  [RENDER_ERROR](request: Request, api: boolean, status: number): Response | undefined;
+}
+
 /** `file.rs` `PendingFile`. The boundary removes it; this slice never sets it. */
 export const PENDING_FILE = Symbol("laravel.pendingFile");
 
@@ -99,18 +111,28 @@ function preferredType(request: Request): string | undefined {
   return preferred;
 }
 
+/**
+ * `Request::expects_json` (`routing/request.rs:13`): the route is in the `api` group, the client
+ * prefers JSON, or it made an `XMLHttpRequest` that prefers no type in particular.
+ */
+export function expectsJson(request: Request, api: boolean): boolean {
+  const preferred = api ? undefined : preferredType(request);
+  const ajax = request.headers.get("x-requested-with") === "XMLHttpRequest"
+    && !request.headers.has("x-inertia");
+  return api || !!(preferred?.includes("/json") || preferred?.includes("+json"))
+    || (ajax && (!preferred || preferred === "*/*" || preferred === "*"));
+}
+
 export function renderError(error: unknown, request: Request, api: boolean, debug: boolean): Response {
   const status = error instanceof HttpError ? error.status : 500;
   const message = error instanceof HttpError || (debug && error instanceof Error)
     ? error.message
     : "Server Error";
-  const preferred = api ? undefined : preferredType(request);
-  const ajax = request.headers.get("x-requested-with") === "XMLHttpRequest"
-    && !request.headers.has("x-inertia");
-  if (api || preferred?.includes("/json") || preferred?.includes("+json")
-    || (ajax && (!preferred || preferred === "*/*" || preferred === "*"))) {
-    return json({ message }, status);
+  if (typeof error === "object" && error !== null && RENDER_ERROR in error) {
+    const rendered = (error as RendersItself)[RENDER_ERROR](request, api, status);
+    if (rendered !== undefined) return rendered;
   }
+  if (expectsJson(request, api)) return json({ message }, status);
 
   const body = errorPage(status, message);
   return textResponse(body, "text/html; charset=utf-8", status);

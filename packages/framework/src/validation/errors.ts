@@ -1,4 +1,4 @@
-import { HttpError } from "../http/response.ts";
+import { expectsJson, HttpError, json, RENDER_ERROR, type RendersItself } from "../http/response.ts";
 
 /** `mod.rs` `MAX_FAILED_FIELDS` (`invalid_input.rs:16`). */
 export const MAX_FAILED_FIELDS = 1_000;
@@ -168,13 +168,26 @@ export class ValidationError extends Error {
  * the router's response boundary renders it; `renderInvalidInput` (`./request.ts`) is the
  * built-in rendering `invalid_input.rs:render` hooks in.
  */
-export class InvalidInputError extends HttpError {
+export class InvalidInputError extends HttpError implements RendersItself {
   readonly input: InvalidInput;
 
   constructor(input: InvalidInput) {
     super(422, input.toString());
     this.name = "InvalidInputError";
     this.input = input;
+  }
+
+  /**
+   * `invalid_input.rs:render`: JSON with the field messages for a request that expects JSON,
+   * `{"message": "The email field is required.", "errors": {"email": ["The email field is required."]}}`.
+   * A browser form gets a redirect back with the errors and old input in Rust, which needs a
+   * session; this port has none, so every other request falls through to the usual error page
+   * with the same `422` and the summary as the message.
+   */
+  [RENDER_ERROR](request: Request, api: boolean, status: number): Response | undefined {
+    if (status >= 500) return undefined;
+    if (expectsJson(request, api)) return json({ message: this.message, errors: this.input }, status);
+    return undefined;
   }
 }
 
