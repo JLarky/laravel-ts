@@ -19,9 +19,20 @@ function daysInMonth(year: number, month: number): number {
   return [31, year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!;
 }
 
-function toDays(year: number, month: number, day: number): number {
-  return Math.floor(Date.UTC(year, month - 1, day) / 86_400_000);
+/** Milliseconds since the epoch for a proleptic Gregorian date; `Date.UTC` maps years 0-99 to 1900-1999. */
+function utc(year: number, month: number, day: number, hour = 0, minute = 0, second = 0): number {
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  date.setUTCHours(hour, minute, second, 0);
+  return date.getTime();
 }
+
+function toDays(year: number, month: number, day: number): number {
+  return Math.floor(utc(year, month, day) / 86_400_000);
+}
+
+/** `jiff::Timestamp::MAX`: 9999-12-30T22:00:00.999999999Z. */
+const TIMESTAMP_MAX = (BigInt(Math.floor(utc(9999, 12, 30, 22) / 1000))) * 1_000_000_000n + 999_999_999n;
 
 /** `dates.rs:calendar_str`: `YYYY-MM-DD`, year not `0000`, and a real date. */
 export function calendarStr(text: string): Calendar | undefined {
@@ -38,7 +49,7 @@ export function instantStr(text: string): Instant | undefined {
     .exec(text);
   if (!match) return undefined;
   const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number) as [number, number, number, number, number, number];
-  if (match[1] === "0000" || month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) return undefined;
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) return undefined;
   if (hour >= 24 || minute >= 60 || second >= 60) return undefined;
   let offsetSeconds = 0;
   if (match[8] !== undefined) {
@@ -48,8 +59,9 @@ export function instantStr(text: string): Instant | undefined {
     offsetSeconds = (match[8] === "-" ? -1 : 1) * (oh * 3600 + om * 60);
   }
   const fraction = BigInt((match[7] ?? "").padEnd(9, "0") || "0");
-  const seconds = BigInt(Math.floor(Date.UTC(year, month - 1, day, hour, minute, second) / 1000) - offsetSeconds);
-  return { kind: "instant", nanos: seconds * 1_000_000_000n + fraction };
+  const seconds = BigInt(Math.floor(utc(year, month, day, hour, minute, second) / 1000) - offsetSeconds);
+  const nanos = seconds * 1_000_000_000n + fraction;
+  return nanos > TIMESTAMP_MAX ? undefined : { kind: "instant", nanos };
 }
 
 export function compareTemporal(a: Temporal, b: Temporal): number | undefined {
@@ -190,7 +202,7 @@ export function formatted(format: string, text: string): string | undefined {
     } else {
       if (month === undefined || day === undefined) return "missing month or day";
       if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) return "bad date";
-      if (parsed.weekday !== undefined && new Date(Date.UTC(year, month - 1, day)).getUTCDay() !== parsed.weekday) {
+      if (parsed.weekday !== undefined && new Date(utc(year, month, day)).getUTCDay() !== parsed.weekday) {
         return "weekday does not match the date";
       }
     }

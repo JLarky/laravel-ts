@@ -60,6 +60,8 @@ export function validJson(text: string): boolean {
   let depth = 0;
   let inString = false;
   let escaped = false;
+  // serde_json rejects a lone surrogate escape, which `JSON.parse` accepts.
+  if (hasLoneSurrogateEscape(text)) return false;
   for (const char of text) {
     if (inString) {
       if (escaped) escaped = false;
@@ -72,6 +74,25 @@ export function validJson(text: string): boolean {
     } else if (char === "]" || char === "}") depth -= 1;
   }
   return true;
+}
+
+/** Whether a JSON string literal holds a `\\uD800`-style surrogate escape that isn't half of a pair. */
+function hasLoneSurrogateEscape(text: string): boolean {
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] !== "\\") { i += 1; continue; }
+    if (text[i + 1] !== "u") { i += 2; continue; }
+    const unit = parseInt(text.slice(i + 2, i + 6), 16);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = /^\\u([dD][c-fC-F][0-9a-fA-F]{2})/.exec(text.slice(i + 6));
+      if (!next) return true;
+      i += 12;
+      continue;
+    }
+    if (unit >= 0xdc00 && unit <= 0xdfff) return true;
+    i += 6;
+  }
+  return false;
 }
 
 /** `text.rs:valid_uuid`. `version` `0` is the nil UUID; `1..=8` also checks the RFC 4122 variant. */
@@ -187,6 +208,9 @@ export function validEmail(value: string): boolean {
 /** `addresses.rs:valid_url`: the scheme must be allowed, and the URL must parse with a host. */
 export function validUrl(value: string, schemes: readonly string[]): boolean {
   if (/[\p{Cc}\s\\]/u.test(value)) return false;
+  // The `url` crate reports a syntax violation for a bad percent escape, and Laravel's pattern
+  // rejects the characters the WHATWG parser would silently encode.
+  if (/%(?![0-9a-fA-F]{2})/.test(value) || /["<>`^|{}]/.test(value)) return false;
   const split = value.indexOf("://");
   if (split === -1) return false;
   const scheme = value.slice(0, split);
