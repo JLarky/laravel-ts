@@ -2,7 +2,8 @@
 // Project ltsr6b, host port 33113: DATABASE_URL=mysql://root@127.0.0.1:33113/chirper_ts_test
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { databaseStore, DatabaseStore, cacheTables } from "../src/cache/database.ts";
+import { databaseStore } from "../src/cache/config.ts";
+import { DatabaseStore, cacheTables } from "../src/cache/database.ts";
 import { CacheError } from "../src/cache/error.ts";
 import { Repository } from "../src/cache/repository.ts";
 import { Database } from "../src/db/connection.ts";
