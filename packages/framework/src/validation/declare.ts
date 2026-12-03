@@ -517,6 +517,7 @@ export function expand(fieldDecls: Record<string, FieldInput>, options: InputOpt
   if (options.transform !== undefined) {
     throw new DeclarationError("`#[transform(..)]` goes on individual fields, not the struct");
   }
+  if (!isObject(fieldDecls)) throw new DeclarationError("`Validate` requires a struct with named fields");
   const { form, authorize } = parseStructSettings(toArray(options.validate), options);
   checkSerde(options.serde);
   const container = options.serde ?? {};
@@ -700,10 +701,12 @@ function applyTransforms(fields: readonly DecodedField[], input: InputObject): I
     if (field.transform === undefined) continue;
     const name = [field.name, ...field.aliases].find((n) => Object.hasOwn(copy, n));
     if (name === undefined) continue;
+    const confirmation = `${name}_confirmation`;
     const apply = (value: unknown): unknown =>
       typeof value === "string" ? (field.transform === "lowercase" ? value.toLowerCase() : value.toUpperCase())
         : Array.isArray(value) ? value.map(apply) : value;
     copy[name] = apply(copy[name]) as InputObject[string];
+    if (Object.hasOwn(copy, confirmation)) copy[confirmation] = apply(copy[confirmation]) as InputObject[string];
   }
   return copy;
 }

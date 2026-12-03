@@ -29,9 +29,7 @@ export class InvalidInput {
 
   /** `InvalidInput::errors`: the messages by field, in the order they were added. */
   errors(): Record<string, string[]> {
-    const out: Record<string, string[]> = Object.create(null);
-    for (const [field, messages] of this.#errors) out[field] = messages;
-    return out;
+    return Object.fromEntries(this.#errors);
   }
 
   /** The same messages as a `Map`, which keeps integer-like keys in submission order. */

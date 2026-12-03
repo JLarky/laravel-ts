@@ -16,16 +16,21 @@ export class DeclarationError extends Error {
   }
 }
 
-type Token =
+type Token = (
   | { t: "ident"; v: string }
   | { t: "str"; v: string }
   | { t: "num"; v: string; float: boolean }
-  | { t: "punct"; v: string };
+  | { t: "punct"; v: string }
+) & { s: number; e: number };
 
 function tokenize(source: string): Token[] {
   const tokens: Token[] = [];
   let i = 0;
+  const push = (token: Record<string, unknown>, start: number, end: number): void => {
+    tokens.push({ ...token, s: start, e: end } as Token);
+  };
   while (i < source.length) {
+    const startOfToken = i;
     const c = source[i]!;
     if (/\s/.test(c)) { i += 1; continue; }
     const raw = /^r(#*)"/.exec(source.slice(i));
@@ -34,7 +39,7 @@ function tokenize(source: string): Token[] {
       const start = i + raw[0].length;
       const end = source.indexOf(close, start);
       if (end === -1) throw new DeclarationError("unterminated raw string literal");
-      tokens.push({ t: "str", v: source.slice(start, end) });
+      push({ t: "str", v: source.slice(start, end) }, startOfToken, end + close.length);
       i = end + close.length;
       continue;
     }
@@ -55,23 +60,23 @@ function tokenize(source: string): Token[] {
         i += 1;
       }
       i += 1;
-      tokens.push({ t: "str", v: value });
+      push({ t: "str", v: value }, startOfToken, i);
       continue;
     }
     const num = /^(\d[\d_]*)(\.\d[\d_]*)?([eE][+-]?\d+)?/.exec(source.slice(i));
     if (num) {
-      tokens.push({ t: "num", v: num[0].replaceAll("_", ""), float: num[2] !== undefined || num[3] !== undefined });
+      push({ t: "num", v: num[0].replaceAll("_", ""), float: num[2] !== undefined || num[3] !== undefined }, i, i + num[0].length);
       i += num[0].length;
       continue;
     }
     const ident = /^(?:r#)?[A-Za-z_][A-Za-z0-9_]*/.exec(source.slice(i));
     if (ident) {
-      tokens.push({ t: "ident", v: ident[0].replace(/^r#/, "") });
+      push({ t: "ident", v: ident[0].replace(/^r#/, "") }, i, i + ident[0].length);
       i += ident[0].length;
       continue;
     }
-    if (source.startsWith("::", i)) { tokens.push({ t: "punct", v: "::" }); i += 2; continue; }
-    tokens.push({ t: "punct", v: c });
+    if (source.startsWith("::", i)) { push({ t: "punct", v: "::" }, i, i + 2); i += 2; continue; }
+    push({ t: "punct", v: c }, i, i + 1);
     i += 1;
   }
   return tokens;
@@ -92,14 +97,16 @@ export type Expr =
 
 export class Parser {
   readonly tokens: Token[];
+  readonly source: string;
   pos = 0;
 
-  constructor(tokens: Token[]) {
+  constructor(tokens: Token[], source: string) {
     this.tokens = tokens;
+    this.source = source;
   }
 
   static of(source: string): Parser {
-    return new Parser(tokenize(source));
+    return new Parser(tokenize(source), source);
   }
 
   get done(): boolean { return this.pos >= this.tokens.length; }
@@ -120,7 +127,7 @@ export class Parser {
         depth -= 1;
         if (depth === 0) {
           this.pos = i + 1;
-          return new Parser(this.tokens.slice(start, i));
+          return new Parser(this.tokens.slice(start, i), this.source);
         }
       }
     }
@@ -151,14 +158,16 @@ export class Parser {
   }
 
   #text(start: number): string {
-    return this.tokens.slice(start, this.pos).map((t) => (t.t === "str" ? JSON.stringify(t.v) : t.v)).join(" ");
+    const first = this.tokens[start];
+    const last = this.tokens[this.pos - 1];
+    return first === undefined || last === undefined ? "" : this.source.slice(first.s, last.e);
   }
 
   #primary(): Expr {
     const start = this.pos;
     const token = this.next();
     if (token === undefined) throw new DeclarationError("unexpected end of input");
-    if (token.t === "str") return { k: "str", v: token.v, src: JSON.stringify(token.v) };
+    if (token.t === "str") return { k: "str", v: token.v, src: this.#text(start) };
     if (token.t === "num") return { k: "num", v: token.v, float: token.float, negative: false, src: token.v };
     if (token.t === "punct" && token.v === "-") {
       const n = this.next();
