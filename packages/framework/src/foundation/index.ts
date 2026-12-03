@@ -6,6 +6,7 @@ import { httpHandler } from "../http/middleware.ts";
 import { Router } from "../http/router.ts";
 import { serve } from "../runtime/serve.ts";
 import { superviseIfRequested } from "../runtime/supervise.ts";
+import { registerCache } from "../cache/manager.ts";
 import { Boot } from "./boot.ts";
 import { loadConfig, type AppConfig, type DatabaseEnv } from "./config.ts";
 import { App, Context } from "./context.ts";
@@ -93,7 +94,13 @@ export class Application {
     // config, the container, and the one `Boot` that registers the services a request resolves.
     const app = new App(config);
     app.services.singleton(DatabaseManager, () => new DatabaseManager([db], db.name));
-    app.parts.set(Boot, new Boot([async () => void await app.services.resolve(DatabaseManager)]));
+    // `foundation/mod.rs:1235` inserts the cache manager; `boot.rs:60` checks its default store
+    // after the database manager exists, so a database store can resolve it.
+    const cache = registerCache(app.services);
+    app.parts.set(Boot, new Boot([
+      async () => void await app.services.resolve(DatabaseManager),
+      () => cache.checkDefaultStore(),
+    ]));
     this.handle = kernelHandler(
       httpHandler((state) => router.dispatch(state)),
       { env: config.env, debug: config.debug, appUrl: config.url, app },
