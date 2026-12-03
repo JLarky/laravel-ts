@@ -137,6 +137,13 @@ export interface Target {
   type: import("./types.ts").Type | undefined;
   /** The Rust names of the struct's fields, which rules that name another field may reference. */
   fields: readonly string[];
+  /**
+   * Turns a referenced Rust field path (`shipping.country`) into the submitted path. Rust does
+   * this through the typed field navigator (`FieldNav`), which applies each struct's serde
+   * renames; here the first segment is looked up in this struct and the rest in the nested
+   * struct's declared fields.
+   */
+  resolve?: ((segments: readonly string[]) => string) | undefined;
 }
 
 /** `strsim`-style Damerau–Levenshtein distance, as `entries.rs:distance`. */
@@ -187,7 +194,8 @@ function parseFieldRef(p: Parser, fail: () => DeclarationError): string[] {
 }
 
 /** `reference`: a rule that names another field must name a field of this struct. */
-function reference(segments: readonly string[], fields: readonly string[]): string {
+function reference(segments: readonly string[], target: Target): string {
+  const fields = target.fields;
   const first = segments[0]!;
   if (!fields.includes(first)) {
     const near = closest(first, fields);
@@ -195,7 +203,7 @@ function reference(segments: readonly string[], fields: readonly string[]): stri
       `\`${first}\` isn't a field of this struct; name the Rust field${near === undefined ? "" : `; did you mean \`${near}\`?`}`,
     );
   }
-  return segments.join(".");
+  return target.resolve === undefined ? segments.join(".") : target.resolve(segments);
 }
 
 /** What a unique/exists rule's `ignore` and `filter` settings declared. */
@@ -468,7 +476,7 @@ export function parseBuiltin(builtin: Builtin, p: Parser, target: Target): Rule 
       if (content.done) throw fail();
       const other = parseFieldRef(content, fail);
       trailingEmpty();
-      return call(reference(other, target.fields));
+      return call(reference(other, target));
     }
     case "References": {
       const others: string[][] = [];
@@ -478,7 +486,7 @@ export function parseBuiltin(builtin: Builtin, p: Parser, target: Target): Rule 
         else break;
       }
       if (others.length === 0 || !content.done) throw fail();
-      return call(others.map((o) => reference(o, target.fields)));
+      return call(others.map((o) => reference(o, target)));
     }
     case "Choices": {
       const choices = strings();
@@ -497,7 +505,7 @@ export function parseBuiltin(builtin: Builtin, p: Parser, target: Target): Rule 
         throw fail();
       }
       trailingEmpty();
-      return call(reference(other, target.fields), value);
+      return call(reference(other, target), value);
     }
     case "Values": {
       let values: Expr[];

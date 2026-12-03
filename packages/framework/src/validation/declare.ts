@@ -525,6 +525,26 @@ export function expand(fieldDecls: Record<string, FieldInput>, options: InputOpt
   const normalized = Object.entries(fieldDecls).map(([key, decl]) => [key, normalize(decl)] as const);
   for (const [, decl] of normalized) checkSerde(decl.serde);
   const rustNames = normalized.filter(([, decl]) => !decl.serde?.skip).map(([key]) => key);
+  const submittedName = new Map(
+    normalized.filter(([, decl]) => !decl.serde?.skip)
+      .map(([key, decl]) => [key, decl.serde?.rename ?? renameField(key, options.serde?.renameAll)] as const),
+  );
+  const typeOf = new Map(normalized.map(([key, decl]) => [key, decl.type] as const));
+  /** `FieldNav`: a Rust field path becomes the submitted path, through each struct's renames. */
+  const resolve = (segments: readonly string[]): string => {
+    const [first, ...rest] = segments;
+    const out = [submittedName.get(first!) ?? first!];
+    let type = typeOf.get(first!);
+    for (const segment of rest) {
+      let inner = type;
+      while (inner !== undefined && (inner.k === "option" || inner.k === "sometimes")) inner = inner.inner;
+      const struct = inner?.k === "struct" ? inner.struct() : undefined;
+      const field = struct?.fieldDecls.find((decl) => decl.key === segment);
+      out.push(field?.name ?? segment);
+      type = field?.type;
+    }
+    return out.join(".");
+  };
 
   const rules = new Rules();
   const fields: DecodedField[] = [];
@@ -534,7 +554,7 @@ export function expand(fieldDecls: Record<string, FieldInput>, options: InputOpt
     const sometimes = sometimesInner(decl.type);
     const [nullable, ty] = unwrapOption(sometimes ?? decl.type);
     const collection = ty === undefined ? undefined : collectionItem(ty);
-    const target: Target = { scope: "field", fieldName: key, type: ty, fields: rustNames };
+    const target: Target = { scope: "field", fieldName: key, type: ty, fields: rustNames, resolve };
 
     const entries: Entry[] = [];
     const bareChildren: Children = collection !== undefined ? { k: "each", settings: {} } : { k: "nested" };
@@ -590,7 +610,7 @@ export function expand(fieldDecls: Record<string, FieldInput>, options: InputOpt
       applyPresentation();
     } else {
       const item = collection === undefined ? undefined : unwrapOption(collection.item)[1];
-      const itemTarget: Target = { scope: "item", fieldName: key, type: item, fields: rustNames };
+      const itemTarget: Target = { scope: "item", fieldName: key, type: item, fields: rustNames, resolve };
       void itemTarget;
       const itemParsed = new ParsedRules(children.entries);
       rules.eachValue(fieldName, itemParsed.ruleList(item));
