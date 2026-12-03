@@ -209,6 +209,38 @@ so a page's SQL text is stable and is one cached statement per connection, as in
   form for every statement, including inside `begin()`. Insert results still carry `count` and
   `lastInsertRowid`. `SET`, `CREATE TABLE`, and `DROP TABLE` prepare on MySQL 8.4.
 
+### Bun lease vs `Bun.SQL.reserve` (R5)
+
+Laravel Rust parks a real `sqlx::PoolConnection` between statements on the same request; under load the
+next statement usually pops it back without calling `Pool::acquire` again (`pools.rs:489-524`,
+`208-224`). The parity port uses the same `Parking` permits, `PARK_IDLE` (1s), and `LEASE_MAX` (1 min).
+
+Mapping that onto Bun originally used `Bun.SQL.reserve()` for `Pool::acquire`. Micro-benchmarks on the
+feed's three statements (`packages/framework/bench/lease-feed.ts`, `taskset -c 0`, MySQL 8.4, concurrency
+32, `DB_MAX_CONNECTIONS=20`) showed most of Bun's extra regression is **not** `PARK_IDLE` sweep or
+per-call `reserve()` churn when connections stay parked: at concurrency 1, pooled vs
+reserve-and-reuse-on-one-connection differs by ~23% in statement throughput (`bench/reserve-churn.ts`).
+
+Tagged-template queries on a `reserve()` handle (or on `SQL({ max: 1 })`) are much slower than on the
+shared `SQL({ max: N })` pool object; mysql2 does not have this split.
+
+**TS mapping (faithful semantics, Bun-specific checkout):** `checkout()` hands `Parking` a logical slot
+(semaphore + park list) and runs statements on the shared pool executor — the same tagged-template path
+as the pre-lease port. Permits, parking, acquire timeout, and `statementFinished` are unchanged. The only
+deliberate deviation from Rust is that Bun's pool may pick different server connections across the three
+feed statements within one lease (statement cache stays per server connection; SQL text and JSON are
+unchanged). mysql2 still uses `getConnection()` and returns a real `PoolConnection` to the pool on
+`sweep` / `LEASE_MAX`.
+
+| Runtime | Lease | stmts/s (c=32) | Δ vs same-runtime lease off |
+| --- | --- | ---: | ---: |
+| Bun | on (after fix) | ~8.9k | ~−18% |
+| Bun | off (direct pool, pre-lease query path) | ~10.9k | — |
+| Node mysql2 | on | ~3.7k | (see bench; pool bypass is not apples-to-apples) |
+
+The remaining ~18% Bun gap with the fix is the shared lease/parking/`runQuery` parity work; Node and Deno
+show a smaller absolute hit on the k6 benchmark for the same commit range.
+
 ## Per-query work
 
 What runs once per statement on the feed (3 queries) and the detail (2), and once per row where noted.
@@ -219,7 +251,7 @@ What runs once per statement on the feed (3 queries) and the detail (2), and onc
 | `laravel::db` `db_query` span | `db/query.rs:282-319` (`span`), called from `Query::run` `query.rs:692`. The driver→system match runs first. `tracing::debug_span!` then `is_disabled`: a disabled callsite builds no fields. | Yes, one span per statement | No span | Ported (`db/query.ts` `querySpan`). Interest is cached per callsite (`foundation/telemetry.ts` `spanEnabled`) and is never for `laravel::db`: the channel filter rejects operation spans at every level (`laravel-rust-0.1.4` `foundation/logging.rs:287` and `is_operation_span` `logging.rs:910-916`). `sanitize` / `statement_target` run only when a callsite is enabled. |
 | `QueryInfo`, timing, listener dispatch | `query.rs:253-272` (`start`), `734-738` (elapsed, not including checkout), `767` (`record_query` only after success). `diagnostics.rs:184` `before_query`, `191` `record_query`, `197-202` clones both hook lists under their locks, even when empty. | Yes, every statement, including with no listeners | None | Ported (`db/diagnostics.ts`, `db/query.ts` `runQuery`). SQL and connection name are copied into the info. Elapsed starts after the lease. A failure is not recorded. |
 | Context and read/write resolution | `db.rs:469-471` `Entry::routing` → `Context::current().database_routing` (`context/mod.rs:534`, `core` `db/routing.rs:9-16` locks the map and clones the state). `connection.rs:259-263` `acquire_read`: with no reader group, `uses_writer` is not evaluated and the writer is leased (`connection.rs:186-188`). | Yes. The benchmark sets no `DB_READ_HOSTS`, so every statement takes the writer after the reader check. Routing state is created on the first query of the request and looked up on each later one. | The driver pool, no routing state | Ported (`db/routing.ts`, `Database.lease`). `reader` is absent, so `uses_writer` is not called. Outside a request there is no state. |
-| Pool lease and parking | `db/pools.rs:489-524` `lease`: acquire timeout (30s, `config/database.rs:304`), semaphore permit, pop a parked connection or `Pool::acquire`. `pools.rs:208-224` `Drop` parks a clean connection younger than `LEASE_MAX` (1 min). `pools.rs:130-141` returns a connection parked for `PARK_IDLE` (1s) to the driver. `query.rs:963-968` a server error still counts as finished; a lost connection does not. | Yes, every pooled statement. Under load the connection stays parked, so the driver checkout does not run again. | `pool.query` / `pool.execute` checked a connection out of mysql2 or Bun on every statement | Ported (`db/pools.ts`). mysql2 `getConnection` and `Bun.SQL.reserve` are the driver checkout. The lease is outside the elapsed timer. |
+| Pool lease and parking | `db/pools.rs:489-524` `lease`: acquire timeout (30s, `config/database.rs:304`), semaphore permit, pop a parked connection or `Pool::acquire`. `pools.rs:208-224` `Drop` parks a clean connection younger than `LEASE_MAX` (1 min). `pools.rs:130-141` returns a connection parked for `PARK_IDLE` (1s) to the driver. `query.rs:963-968` a server error still counts as finished; a lost connection does not. | Yes, every pooled statement. Under load the connection stays parked, so the driver checkout does not run again. | `pool.query` / `pool.execute` checked a connection out of mysql2 or Bun on every statement | Ported (`db/pools.ts`). mysql2 `getConnection` is checkout. Bun uses logical slots with queries on the shared `SQL` pool (see **Bun lease vs `Bun.SQL.reserve`**). The lease is outside the elapsed timer. |
 | Compile, then bind | `db/builder/execute.rs:106-114` `compile` (`compile.rs:84`) then one `bind` per value (`query.rs:168-183`), which records a `Binding` (`diagnostics.rs:14-21`, type only) and encodes into `SQLx` arguments before checkout. | Yes, count and page each compile; the authors `IN` compiles once. | The builder rebuilt SQL on each `get` / `count` / `insert` and passed the values to the driver, which encoded them | Same SQL builder, still per execution (`builder.ts` `#select`, `count`, `insert`). `runQuery` now records one `Binding` per value before the lease. The driver still encodes once, at execute (`drivers/mysql2.ts` `execute`, `drivers/bun.ts` tagged template), rather than into a separate buffer before checkout. |
 | Row decode and hydration | `model-macros` `model.rs:629-636` `FromRow`: `try_get` per column, then `__read_from` stores the connection (`model/query.rs:46-48`). Datetime → `jiff::Timestamp` (`db/neutral/temporal.rs:78-80`). No originals snapshot anywhere in the model macros. | Per row of the page query and of the authors query (50 + up to 10 on a feed page; 1 + 1 on detail) | Driver `timestampFromDatetime` / `timestampFromDate`, then `Object.assign` onto the model. No connection record | Ported. Timestamps still convert in the driver (one pass per datetime column). `Model.hydrate` records a non-enumerable `__connection`. No originals map: Rust does not keep one. |
 | Eager-load matching | `model/relation.rs:1901-1909` distinct parent keys, `2205-2244` one `IN` query, `1921-1947` `distribute`: every parent but the last sharing a key gets a clone. | The authors query is one of the three feed queries; detail's `load` is the second query. Clone runs per extra parent that shares an author (40 of 50 on a full page). | One `IN` query, and every parent sharing a key held the same model object | Ported (`relation.ts`). Clones keep `__connection` (`model.ts` `cloneModel`). The extra `laravel_through_key` column Rust selects (`relation.rs:2219`, name at `33`) is not added: the owner key is already in `SELECT *`, and adding the alias would change the SQL text. |
