@@ -92,6 +92,30 @@ errors yield 500 with `{"message":"Server Error"}` when `APP_DEBUG=false`.
 Explicit HTTP errors can carry a public message. `json(value)` uses
 `JSON.stringify`, which invokes the model or paginator's `toJSON` method.
 
+## Handler arguments and `IntoResponse`
+
+The two handlers are `chirps.rs`. `index` (`:5`) takes no arguments and returns
+`Result<Json<Paginator<Chirp>>>`. `show` (`:16`) takes `Chirp` and returns
+`Result<Json<Chirp>>`. `route.get` (`routing/router.rs:384`) wraps each in
+`Handler::into_method_router` (`routing/handler.rs:84` for no arguments, `:99`
+for `show`'s one argument).
+
+Per request, after `WithCurrentRoute` and the empty `api` group:
+
+| Step | Rust | Runs on | TS |
+| --- | --- | --- | --- |
+| Route boundary | `errors/boundary.rs:73-96` | both routes, including a 200 | `responseBoundary`. Clones the request parts (`:80`), `catch_unwind`s the inner call (`:83`), then `serve_pending_file` (`:117`, both extension removals miss) and removes `PendingError` (`:90`). |
+| Timeout | `limits.rs:339` `Enforce`, inside the boundary (`table.rs:731`) | both | `enforceTimeout`. A timeout is `Error::into_response()` (`limits.rs:353`): a pending error, which the boundary renders. |
+| Argument extraction | none for `index`. For `show`, axum `handler/mod.rs:238-255` then the blanket `FromRequest` (`axum-core extract/mod.rs:98-104`) which drops the body, then `Chirp::from_request_parts` (`model-macros model.rs:994`) → `__bind` → `find` (`routing/model.rs:132`) | detail only | `extractArguments`. `index` does not build a params object. `show` drops an unread body (a GET body is null), then `locate` (`model.rs:141`) and `find_at` (`:179`). |
+| `located` | copies the route params, finds `{chirp}`, and clears parents because the default `ScopedBindings::CustomKeys` (`router.rs:86`) does not scope a parameter with no field (`model.rs:163`) | detail | the same steps. No `{name:field}` route is registered, so the parent-scope search in `__find_in_route` is not reached. |
+| `once_for` | `context/once.rs:108`, called from `find_at`. Stores the `Result<Option<Chirp>>` on the request `Context` and returns a clone (`:154`) | detail | the same lookup, store, and clone. R5-context seam: the memo map sits on the request state until a `Context` owns `memos()`. The row `show` loads is the clone, so `chirp.load` does not change the memoized row. |
+| `or_abort(404)` | `error.rs:888` | detail, on a miss | `HttpError(404)`, rendered by the boundary |
+| Call the handler | the axum closure awaits it | both | `route.handler(params, request)`. The params object is the existing handler contract (`{ chirp }`); Rust passes the `Chirp` by value. |
+| `IntoResponse` | `handler.rs:85` / `:101`: `into_response().into_http()`, then axum's handler maps the body (`handler/mod.rs:217`). `Body::new` downcasts a body it already owns and copies no bytes | both | `intoHttp`. Identity for a `Response`, matching `into_response.rs:131` plus that downcast. |
+| `Json` | `http/json.rs:56-66`: `serde_json::to_vec` on the typed value, not a `serde_json::Value`. The bytes are the paginator's `Page` struct (`pagination/mod.rs:552`) and the model's derived `Serialize` (relations go through `serialize_entries`, `loaded.rs:248`, which writes a map into that serializer). The `(content-type, bytes)` tuple (`into_response.rs:263`) replaces the `application/octet-stream` that `Vec<u8>`'s `IntoResponse` set | both | `json()`. `JSON.stringify` calls `toJSON` and writes the same compact bytes; that is the language's `to_vec`, not a second structure. The octet-stream type is set and then replaced with `application/json`. `content-length` is hyper's framing of a `Full` body, set in `textResponse` so the wire bytes match. A value that cannot be serialized is a pending 500 (`json.rs:64`). |
+| `Result` | `into_response.rs:137`: `Ok` converts the `Json`, `Err` is `Error::into_response` | on failure | a thrown error or a pending error. `Error::into_response` (`errors/report.rs:169`) is an empty body plus `PendingError`. The boundary renders it with `renderError`, which is `json!({ "message" })` (`errors/mod.rs:437`) — a `Value`, unlike the success path. |
+| Kernel boundary | `foundation/kernel.rs:41` wraps the whole router in a second `ResponseBoundary`. Its success path clones parts again, before middleware | every request, including unmatched | Not ported. It lives in the kernel, which this change does not edit. Unmatched, method, and `413` responses are still rendered where they are produced. Their bytes are unchanged; the extra parts clone on those requests is the remaining gap. |
+
 Unmatched paths, method mismatches, and global rejections negotiate JSON from
 the request headers. A bare path under `/api/v1` does not make an unmatched
 request an API route. Clients can send `Accept: application/json` for the JSON

@@ -62,6 +62,14 @@ export interface RequestState {
   env: string;
   appUrl: string;
   debug: boolean;
+  /**
+   * `Context::memos`, the map `once_for` uses while binding a route model
+   * (`context/once.rs`). Absent until the first lookup.
+   *
+   * R5-context seam: this map belongs on the request `Context`. The request state is
+   * the context this slice has; a `Context` that owns `memos()` should take it over.
+   */
+  memos?: Map<object, Map<string, Promise<unknown>>>;
 }
 
 /** `Request::transform_input`: apply `transform` to input already loaded, and to body input read later. */

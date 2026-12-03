@@ -59,6 +59,42 @@ test("API prefix, static route priority, decoded model binding, and JSON seriali
   assert.deepEqual(await (await handle(request("/api/v1/chirps/latest"))).json(), { latest: true });
 });
 
+test("a route model is extracted once per request and the handler receives a clone", async () => {
+  let lookups = 0;
+  class Once {
+    id: number;
+    constructor(id: number) {
+      this.id = id;
+    }
+    static async resolveRouteBinding(value: string): Promise<Once | null> {
+      lookups += 1;
+      return value === "4" ? new this(4) : null;
+    }
+    toJSON() {
+      return { id: this.id };
+    }
+  }
+  const routing = new Routing()
+    .api((route) => {
+      route.get("/chirps/{chirp}", ({ chirp }: { chirp: Once }) => {
+        chirp.id = 0;
+        return json(chirp);
+      }).bind("chirp", Once);
+    })
+    .apiPrefix("/api/v1");
+  const handle = new Application(
+    { env: "production", url: "http://localhost", debug: false, key: undefined, database: {}, host: "0.0.0.0", port: 8000 },
+    routing.build(),
+  ).handle;
+  const response = await handle(request("/api/v1/chirps/4"));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "application/json");
+  assert.deepEqual(await response.json(), { id: 0 });
+  assert.equal(lookups, 1);
+  assert.equal((await handle(request("/api/v1/chirps/4"))).status, 200);
+  assert.equal(lookups, 2);
+});
+
 test("binding misses and failures render JSON on a matched API route in production", async () => {
   const handle = fixture();
   const missing = await handle(request("/api/v1/chirps/999", { headers: { accept: "text/html" } }));
