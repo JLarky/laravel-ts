@@ -1,5 +1,5 @@
 // Database cache store against MySQL 8.4. The bytes in `cache.value` are serde_json text.
-// Project ltsr6b, host port 33113: DATABASE_URL=mysql://root@127.0.0.1:33113/chirper_ts_test
+// Same MySQL as db.test.ts (docker compose -p ltsw2, host port 33062); override with DATABASE_URL.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { databaseStore } from "../src/cache/config.ts";
@@ -10,7 +10,7 @@ import { Database } from "../src/db/connection.ts";
 import { configFromEnv } from "../src/db/config.ts";
 import { App, Context, type AppConfig } from "../src/foundation/context.ts";
 
-process.env.DATABASE_URL ??= "mysql://root@127.0.0.1:33113/chirper_ts_test";
+process.env.DATABASE_URL ??= "mysql://root@127.0.0.1:33062/chirper_ts_test";
 
 const database = new Database();
 database.configure({ ...configFromEnv(), maxConnections: 4 });
