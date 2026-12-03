@@ -92,10 +92,22 @@ export class Services {
     const kind = slot.kind;
     if (kind.tag === "transient") return (await kind.factory()) as T;
     if (kind.tag === "singleton") {
-      const service = await kind.factory();
-      kind.cell.service = service;
-      kind.cell.built = true;
-      return service as T;
+      // Rust builds a singleton once behind a OnceCell-style init, so concurrent first resolutions share
+      // one build. Cache the in-flight promise; a failed build clears it so the next call retries.
+      const cell = kind.cell as typeof kind.cell & { pending?: Promise<unknown> };
+      cell.pending ??= Promise.resolve(kind.factory()).then(
+        (service) => {
+          cell.service = service;
+          cell.built = true;
+          cell.pending = undefined;
+          return service;
+        },
+        (error) => {
+          cell.pending = undefined;
+          throw error;
+        },
+      );
+      return (await cell.pending) as T;
     }
     throw new Error("unreachable: an instance is always built");
   }
