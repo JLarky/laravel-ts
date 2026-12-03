@@ -71,6 +71,7 @@ function numberLiterals(raw: string): string[] {
  * - a float literal with an integral value (`1.0`, `-0.0`, `1e3`) reads as the integer `1`, `0`, `1000`;
  *   Rust's `serde_json::Number` remembers it was a float, which several rules (and `decimal`)
  *   treat differently;
+ * - an integer literal beyond 2^53 loses its low digits (`9007199254740993` reads as `...992`);
  * - an object whose index keys are not ascending (`{"1": .., "0": ..}`) is reordered by JavaScript,
  *   so `list` can't see it was not in index order.
  */
@@ -79,7 +80,8 @@ function deviates(fixture: Fixture): boolean {
   const floatLiteral = numberLiterals(raw).some((literal) =>
     (/[.eE]/.test(literal) || literal === "-0") && Number.isInteger(Number(literal)));
   const unordered = /\{"1":[^{}]*"0":/.test(raw);
-  return floatLiteral || unordered;
+  const imprecise = numberLiterals(raw).some((literal) => !/[.eE]/.test(literal) && !Number.isSafeInteger(Number(literal)));
+  return floatLiteral || unordered || imprecise;
 }
 
 /** `validation.rs:errors`: the field errors of `rules` against `input`, or `{}`. */
