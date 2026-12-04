@@ -26,6 +26,11 @@ export async function flushAfterCommit(pending: Array<() => Promise<void>>): Pro
  * `after_commit` (`callbacks.rs:22`). Inside a transaction the promise resolves when the work is
  * *held*, not when it runs. Outside one, `work` runs now.
  */
+/** True while `Database.transaction` is holding work for commit (`callbacks.rs` `current`). */
+export function holdingAfterCommit(): boolean {
+  return slots.getStore() !== undefined;
+}
+
 export function afterCommit(work: () => Promise<void> | void): Promise<void> {
   const pending = slots.getStore();
   if (pending === undefined) return Promise.resolve().then(work);

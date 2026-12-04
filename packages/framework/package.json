@@ -21,7 +21,9 @@
     "./storage": "./src/storage/index.ts",
     "./feature": "./src/feature/index.ts",
     "./sms": "./src/sms/index.ts",
-    "./slack": "./src/slack/index.ts"
+    "./slack": "./src/slack/index.ts",
+    "./mail": "./src/mail/index.ts",
+    "./view": "./src/view/index.ts"
   },
   "dependencies": {
     "bcryptjs": "2.4.3",

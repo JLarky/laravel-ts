@@ -91,7 +91,15 @@ export async function work(options: WorkOptions = {}, sink?: QueueConsole): Prom
       .finally(() => {
         running -= 1;
       });
-    inflight.push(done);
+    // Drop the promise once it settles. `Promise.race` resolves immediately on an
+    // already-settled entry, so leaving finished jobs in the list makes the loop
+    // spin instead of waiting for the job that is still running.
+    let tracked: Promise<void>;
+    tracked = done.finally(() => {
+      const index = inflight.indexOf(tracked);
+      if (index !== -1) inflight.splice(index, 1);
+    });
+    inflight.push(tracked);
   };
   for (;;) {
     if (options.shouldStop?.() || (options.maxJobs !== undefined && taken >= options.maxJobs) || (deadline !== undefined && Date.now() >= deadline)) {
