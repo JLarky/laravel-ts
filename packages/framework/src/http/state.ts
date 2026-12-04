@@ -64,6 +64,9 @@ export interface RequestState {
   env: string;
   appUrl: string;
   debug: boolean;
+  /** Global body/upload limits from outer middleware (`limits.rs`), before a route is matched. */
+  bodyLimit?: number | null;
+  uploadLimit?: number | null;
 }
 
 /** `Request::transform_input`: apply `transform` to input already loaded, and to body input read later. */

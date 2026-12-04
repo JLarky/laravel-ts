@@ -48,8 +48,16 @@ export const PENDING_FILE = Symbol("laravel.pendingFile");
 /** `storage/web.rs` `PendingStorage`. The boundary removes it; this slice never sets it. */
 export const PENDING_STORAGE = Symbol("laravel.pendingStorage");
 
+function errorStatus(error: unknown): number {
+  if (error instanceof HttpError) return error.status;
+  if (typeof error === "object" && error !== null && "status" in error && typeof (error as { status: unknown }).status === "number") {
+    return (error as { status: number }).status;
+  }
+  return 500;
+}
+
 export function pendingError(error: unknown): Response {
-  const status = error instanceof HttpError ? error.status : 500;
+  const status = errorStatus(error);
   const response = new Response(null, { status });
   Object.defineProperty(response, PENDING_ERROR, { value: error });
   return response;
@@ -124,7 +132,7 @@ export function expectsJson(request: Request, api: boolean): boolean {
 }
 
 export function renderError(error: unknown, request: Request, api: boolean, debug: boolean): Response {
-  const status = error instanceof HttpError ? error.status : 500;
+  const status = errorStatus(error);
   const message = error instanceof HttpError || (debug && error instanceof Error)
     ? error.message
     : "Server Error";

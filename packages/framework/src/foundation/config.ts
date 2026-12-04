@@ -4,6 +4,7 @@ import { parseEnv } from "node:util";
 import { onWorkers } from "../runtime/host.ts";
 import { hashingFromEnv } from "../hash/index.ts";
 import { sessionFromEnv, type SessionConfig } from "../session/config.ts";
+import type { FilesystemsConfig } from "../storage/config.ts";
 
 export type DatabaseEnv = Readonly<Record<string, string>>;
 
@@ -28,6 +29,10 @@ export interface AppConfig {
    * is present but not a cost bcrypt accepts; the application then refuses to start.
    */
   readonly hashing?: { readonly rounds: number; readonly envError?: string };
+  /** `config.filesystems` (`config/filesystems.rs`). */
+  readonly filesystems?: FilesystemsConfig;
+  /** `config.app.signed_url_ignore` — extra query params ignored when checking signatures. */
+  readonly signedUrlIgnore?: readonly string[];
 }
 
 /** Hyperdrive's binding: the fields Cloudflare's mysql2 example passes to `createConnection`. */

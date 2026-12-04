@@ -1,4 +1,5 @@
 import { Context } from "../foundation/context.ts";
+// serveStorage is imported dynamically in dispatch to keep local-node out of the default graph
 import { currentRequestSpan } from "../foundation/telemetry.ts";
 import { webBag } from "../session/bag.ts";
 import { PathTrie } from "./matchit.ts";
@@ -8,6 +9,7 @@ import { compileMiddleware, type Middleware, type Next } from "./pipeline.ts";
 import { extractArguments, intoHttp, responseBoundary } from "./handler.ts";
 import { HttpError, pendingError, renderError } from "./response.ts";
 import type { RequestState } from "./state.ts";
+import { hasStorageMounts } from "../storage/mounts.ts";
 
 export interface RouteModel<T = unknown> {
   resolveRouteBinding(value: string): Promise<T | null>;
@@ -178,6 +180,12 @@ export class Router {
     const request = state.fetch;
     const matched = this.#table.at(path);
     if (matched === undefined) {
+      const config = Context.current()?.config();
+      if (config && hasStorageMounts(config)) {
+        const { serveStorage } = await import("../storage/web.ts");
+        const served = await serveStorage(request, state, config);
+        if (served) return served;
+      }
       return renderError(new HttpError(404), request, false, state.debug);
     }
     const route = routeFor(matched.value, method);
