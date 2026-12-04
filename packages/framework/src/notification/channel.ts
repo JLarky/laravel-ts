@@ -46,6 +46,8 @@ export interface PackageChannel {
   check?(message: unknown): void;
   intoMessage?(value: unknown): unknown;
   store?(route: unknown, message: unknown): unknown;
+  /** How fake assertion errors show a route. Defaults to its JSON. */
+  describe?(route: unknown): string;
   load?(stored: unknown): { route: unknown; message: unknown };
 }
 
@@ -59,6 +61,8 @@ export interface ChannelSpec<R, M> {
   /** `Into<Message>` (`notification.rs` `ToChannel::message`). */
   intoMessage?(value: unknown): M;
   store?(route: R, message: M): unknown;
+  /** How fake assertion errors show a route, e.g. with its secrets redacted. Defaults to its JSON. */
+  describe?(route: R): string;
   load?(stored: unknown): { route: R; message: M };
 }
 
@@ -87,6 +91,7 @@ export function defineChannel<R, M>(spec: ChannelSpec<R, M>): PackageChannel {
     check: spec.check === undefined ? undefined : (message) => spec.check!(message as M),
     intoMessage: spec.intoMessage === undefined ? undefined : (value) => spec.intoMessage!(value),
     store: spec.store === undefined ? undefined : (route, message) => spec.store!(route as R, message as M),
+    describe: spec.describe === undefined ? undefined : (route) => spec.describe!(route as R),
     load: spec.load === undefined
       ? undefined
       : (stored) => spec.load!(stored) as { route: unknown; message: unknown },

@@ -619,3 +619,20 @@ test("failures never show the webhook url", async () => {
     http[Symbol.dispose]();
   });
 });
+
+test("fake assertion errors never show slack tokens or webhook urls", async () => {
+  const application = app(views());
+  await application.scope(async () => {
+    const notifications = notificationFake();
+    await to(Team.on("https://hooks.slack.com/services/T0/B0/SECRET")).send(new SlackInvoice("Taylor"));
+    let message = "";
+    try {
+      notifications.assertNothingSent();
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    assert.match(message, /\[redacted\]/);
+    assert.equal(message.includes("SECRET"), false, message);
+    notifications[Symbol.dispose]();
+  });
+});

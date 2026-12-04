@@ -3,7 +3,7 @@
  * Job name `laravel.slack.deliver.v1`. `check` runs before anything is sent.
  */
 
-import { Route, send } from "../slack/channel.ts";
+import { Route, describeRoute, send } from "../slack/channel.ts";
 import { checkMessageBlocks } from "../slack/check.ts";
 import { Message } from "../slack/message.ts";
 import { defineChannel } from "./channel.ts";
@@ -16,6 +16,9 @@ export const Slack = defineChannel<Route, Message>({
   },
   async send(route, message) {
     await send(route, message);
+  },
+  describe(route) {
+    return describeRoute(route);
   },
   store(route, message) {
     return { route: wireRoute(route), message: message.toJson() };

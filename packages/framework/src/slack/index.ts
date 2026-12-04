@@ -18,7 +18,7 @@ export {
 } from "./blocks.ts";
 export { Message } from "./message.ts";
 export { checkMessageBlocks } from "./check.ts";
-export { Route, send, SlackRefused } from "./channel.ts";
+export { Route, describeRoute, send, SlackRefused } from "./channel.ts";
 export { Interaction, interactions, verifySlackSignature } from "./interaction.ts";
 export { authorizeUrl, install, type Installation, type Webhook } from "./install.ts";
 export { registerAction, slackAction, actionId, Encoded } from "./action.ts";

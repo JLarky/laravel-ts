@@ -11,6 +11,16 @@ export type Route =
   | { kind: "channel"; channel: string; token?: string }
   | { kind: "webhook"; url: string };
 
+/**
+ * A route for logs and assertion messages: the token and webhook URL are secrets, so
+ * they show as `[redacted]` (`slack/channel.rs:90` `Debug for Route`).
+ */
+export function describeRoute(route: Route): string {
+  if (route.kind === "webhook") return `Route { webhook: "[redacted]" }`;
+  const token = route.token === undefined ? "None" : `Some("[redacted]")`;
+  return `Route { channel: ${JSON.stringify(route.channel)}, token: ${token} }`;
+}
+
 export const Route = {
   channel(channel: string): Route {
     return { kind: "channel", channel };

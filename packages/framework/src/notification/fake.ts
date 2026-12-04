@@ -53,7 +53,7 @@ export class Recording {
         } else if (prepared.kind === "sms") {
           messages.sms = prepared.rendered.sms;
         } else {
-          const summary = `${prepared.channel.name} to ${JSON.stringify(prepared.route)}: ${JSON.stringify(prepared.message)}`;
+          const summary = `${prepared.channel.name} to ${prepared.channel.describe?.(prepared.route) ?? JSON.stringify(prepared.route)}: ${JSON.stringify(prepared.message)}`;
           messages.channels.push({
             id: prepared.channel.id,
             name: prepared.channel.name,
