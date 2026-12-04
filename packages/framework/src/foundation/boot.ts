@@ -9,22 +9,28 @@
  */
 
 type Hook = () => void | Promise<void>;
+type Scope = <T>(fn: () => T) => T;
 
 export class Boot {
   readonly #hooks: readonly Hook[];
   #state: "idle" | "running" | "done" | "failed" = "idle";
   #pending: Promise<void> | undefined;
   #error: unknown;
+  readonly #scope: Scope;
 
-  constructor(hooks: readonly Hook[]) {
+  constructor(hooks: readonly Hook[], scope: Scope = (fn) => fn()) {
     this.#hooks = hooks;
+    this.#scope = scope;
   }
 
   /** `Boot::run` (`boot.rs:34`): `undefined` when the application is booted, else what to wait for. */
   run(): Promise<void> | undefined {
     if (this.#state === "done") return undefined;
     if (this.#state === "failed") return Promise.reject(this.#error);
-    return (this.#pending ??= this.#boot());
+    // Start the shared future in the application's non-request context. The first caller can be
+    // a request; creating the async future there would make its AsyncLocalStorage context leak
+    // into the memoized boot promise (notably on Deno).
+    return (this.#pending ??= this.#scope(() => this.#boot()));
   }
 
   async #boot(): Promise<void> {

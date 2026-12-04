@@ -258,7 +258,7 @@ export class Application {
       () => cache.checkDefaultStore(),
       () => duplicateFeatureNames(registry.flags.map((flag) => [flag.name, flag.typeName])),
       async () => void await app.services.resolve(Store),
-    ]));
+    ], (fn) => Context.outside(fn)));
     // Auth is registered only when the application opted in. The registry is resolved when a
     // route's auth middleware or a handler asks for the user, not on the way to a response.
     let authBlock: string | undefined;

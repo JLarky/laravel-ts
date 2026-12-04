@@ -274,6 +274,11 @@ export class Context {
     return handle;
   }
 
+  /** Run application startup work without inheriting the first request's task-local context. */
+  static outside<T>(fn: () => T): T {
+    return CURRENT.exit(fn);
+  }
+
   /** `Internals::expect` (`mod.rs:427`): the context of the current task, which must exist. */
   static expect(helper: string): Context {
     const context = Context.current();
