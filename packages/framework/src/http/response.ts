@@ -8,10 +8,16 @@ function reason(status: number): string {
 
 export class HttpError extends Error {
   readonly status: number;
+  readonly headers = new Headers();
 
   constructor(status: number, message = reason(status)) {
     super(message);
     this.status = status;
+  }
+
+  withHeader(name: string, value: string): this {
+    this.headers.set(name, value);
+    return this;
   }
 }
 
@@ -132,8 +138,11 @@ export function renderError(error: unknown, request: Request, api: boolean, debu
     const rendered = (error as RendersItself)[RENDER_ERROR](request, api, status);
     if (rendered !== undefined) return rendered;
   }
-  if (expectsJson(request, api)) return json({ message }, status);
-
-  const body = errorPage(status, message);
-  return textResponse(body, "text/html; charset=utf-8", status);
+  const response = expectsJson(request, api)
+    ? json({ message }, status)
+    : textResponse(errorPage(status, message), "text/html; charset=utf-8", status);
+  if (error instanceof HttpError) {
+    error.headers.forEach((value, name) => response.headers.set(name, value));
+  }
+  return response;
 }

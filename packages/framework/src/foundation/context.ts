@@ -394,3 +394,8 @@ export function addContextValue(key: string, value: unknown): void {
 export function addHiddenContextValue(key: string, value: unknown): void {
   Context.expect("laravel::context::add_hidden()").values().hidden.set(key, value);
 }
+
+/** `context::get` (`values.rs`): a value `add` stored on this context. */
+export function getContextValue<T>(key: string): T | undefined {
+  return Context.current()?.values().logged.get(key) as T | undefined;
+}

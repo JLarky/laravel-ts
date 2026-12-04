@@ -150,6 +150,13 @@ function literal(value: Value): string {
 export class Blueprint {
   readonly columns: ColumnDefinition[] = [];
   readonly foreigns: ForeignKeyDefinition[] = [];
+  readonly #uniques: string[][] = [];
+
+  /** Composite unique index, e.g. `unique(["name", "scope"])`. */
+  unique(columns: readonly string[]): this {
+    this.#uniques.push([...columns]);
+    return this;
+  }
 
   addForeign(foreign: ForeignKeyDefinition): void {
     this.foreigns.push(foreign);
@@ -201,6 +208,10 @@ export class Blueprint {
     const parts = this.columns.map((column) => column.compile());
     for (const column of this.columns) {
       if (column.isUnique) parts.push(`unique (${quote(column.name)})`);
+    }
+    for (const columns of this.#uniques) {
+      const name = `${table}_${columns.join("_")}_unique`.toLowerCase().replace(/[.-]/g, "_");
+      parts.push(`unique key ${quote(name)} (${columns.map(quote).join(", ")})`);
     }
     for (const foreign of this.foreigns) parts.push(foreign.compile(table));
     return `create table ${quote(table)} (${parts.join(", ")})`;

@@ -14,7 +14,8 @@
     "./cookie": "./src/cookie/index.ts",
     "./session": "./src/session/index.ts",
     "./queue": "./src/queue/index.ts",
-    "./client": "./src/client/index.ts"
+    "./client": "./src/client/index.ts",
+    "./feature": "./src/feature/index.ts"
   },
   "dependencies": {
     "mysql2": "^3.14.0"

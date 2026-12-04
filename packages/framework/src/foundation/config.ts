@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import process from "node:process";
 import { parseEnv } from "node:util";
 import { onWorkers } from "../runtime/host.ts";
+import { featuresFromEnv, type FeatureConfig } from "../feature/config.ts";
 import { sessionFromEnv, type SessionConfig } from "../session/config.ts";
 
 export type DatabaseEnv = Readonly<Record<string, string>>;
@@ -22,6 +23,8 @@ export interface AppConfig {
   readonly port: number;
   /** Application base path for relative `body_file` / `attach` paths (`config.app.base_path`). */
   readonly basePath?: string;
+  /** `FEATURE_STORE` / `DB_FEATURE_*` (`config/features.rs`). */
+  readonly features?: FeatureConfig;
 }
 
 /** Hyperdrive's binding: the fields Cloudflare's mysql2 example passes to `createConnection`. */
@@ -107,6 +110,7 @@ function configFrom(env: Record<string, string | undefined>): AppConfig {
     cipher: env.APP_CIPHER,
     previousKeys: (env.APP_PREVIOUS_KEYS ?? "").split(",").map((key) => key.trim()).filter((key) => key !== ""),
     session: sessionFromEnv(env, name ?? "Laravel"),
+    features: featuresFromEnv(env),
     url: env.APP_URL ?? "http://localhost",
     database,
     host: env.HOST || "0.0.0.0",
