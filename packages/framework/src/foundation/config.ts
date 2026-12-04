@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import process from "node:process";
 import { parseEnv } from "node:util";
+import { onWorkers } from "../runtime/host.ts";
 
 export type DatabaseEnv = Readonly<Record<string, string>>;
 
@@ -14,7 +15,58 @@ export interface AppConfig {
   readonly port: number;
 }
 
-export function loadConfig(): AppConfig {
+/** Hyperdrive's binding: the fields Cloudflare's mysql2 example passes to `createConnection`. */
+interface HyperdriveBinding {
+  connectionString?: string;
+  host?: string;
+  port?: number | string;
+  user?: string;
+  password?: string;
+  database?: string;
+}
+
+/**
+ * `bindings` is the Worker's `env` argument. On Node, Bun, and Deno, omit it and the
+ * process reads `.env` under `process.env`, as before.
+ */
+export function loadConfig(bindings?: object): AppConfig {
+  if (bindings === undefined) {
+    if (onWorkers()) throw new Error("Workers config is read from env bindings, not .env or process.env");
+    return configFrom(envFromFileAndProcess());
+  }
+  return configFrom(envFromBindings(bindings));
+}
+
+/** String vars from a Worker `env`, with `HYPERDRIVE` mapped onto `DB_*` (or `DATABASE_URL`). */
+export function envFromBindings(bindings: object): Record<string, string | undefined> {
+  const source = bindings as Record<string, unknown>;
+  const env: Record<string, string | undefined> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (typeof value === "string") env[key] = value;
+  }
+  const hyperdrive = source.HYPERDRIVE;
+  if (hyperdrive && typeof hyperdrive === "object") {
+    const binding = hyperdrive as HyperdriveBinding;
+    // The structured fields are what the Worker connects with. A string `DATABASE_URL` from
+    // `vars` would point at the origin and skip Hyperdrive's local proxy.
+    if (binding.host) {
+      delete env.DATABASE_URL;
+      env.DB_HOST = binding.host;
+      if (binding.port !== undefined && String(binding.port) !== "") env.DB_PORT = String(binding.port);
+      if (binding.user !== undefined) env.DB_USERNAME = binding.user;
+      if (binding.password !== undefined) env.DB_PASSWORD = binding.password;
+      if (binding.database !== undefined) env.DB_DATABASE = binding.database;
+    } else if (binding.connectionString) {
+      env.DATABASE_URL = binding.connectionString;
+    }
+  }
+  if (!env.DATABASE_URL && !env.DB_HOST && !env.DB_DATABASE && !env.DB_USERNAME) {
+    throw new Error("Worker env needs a HYPERDRIVE binding or DATABASE_URL");
+  }
+  return env;
+}
+
+function envFromFileAndProcess(): Record<string, string | undefined> {
   let file: NodeJS.Dict<string>;
   try {
     file = parseEnv(readFileSync(".env", "utf8"));
@@ -22,7 +74,10 @@ export function loadConfig(): AppConfig {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     file = {};
   }
-  const env = { ...file, ...process.env };
+  return { ...file, ...process.env };
+}
+
+function configFrom(env: Record<string, string | undefined>): AppConfig {
   const debug = env.APP_DEBUG ?? "false";
   if (debug !== "true" && debug !== "false") {
     throw new Error("APP_DEBUG must be true or false");

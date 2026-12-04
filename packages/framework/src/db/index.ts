@@ -3,7 +3,7 @@ export { Model, type ModelClass } from "./model.ts";
 export { Builder } from "./builder.ts";
 export { belongsTo, BelongsTo, Relation } from "./relation.ts";
 export { Paginator, pageNumber } from "./pagination.ts";
-export { db, Database, Transaction, createDriver, detectDriver, type DriverName } from "./connection.ts";
+export { db, Database, Transaction, createDriver, detectDriver, withWorkerConnection, type DriverName } from "./connection.ts";
 export { configFromEnv, parseUrl, DEFAULT_MAX_CONNECTIONS } from "./config.ts";
 export type { Driver, Executor, ConnectionConfig, ExecResult, Row, Value } from "./driver.ts";
 export { Schema, Blueprint, ColumnDefinition, ForeignKeyDefinition } from "./schema.ts";

@@ -1,5 +1,6 @@
 import mysql from "mysql2";
-import type { ExecuteValues, Pool, PoolConnection } from "mysql2";
+import type { Connection, ConnectionOptions, ExecuteValues, Pool, PoolConnection } from "mysql2";
+import { onWorkers } from "../../runtime/host.ts";
 import type { ConnectionConfig, Driver, ExecResult, Executor, HeldConnection, Row, Value } from "../driver.ts";
 import { timestampFromDatetime } from "../timestamp.ts";
 
@@ -29,7 +30,73 @@ function normalize(rows: Row[], fields: FieldPacket[] | undefined): Row[] {
   return rows;
 }
 
-type Queryable = Pick<Pool, "execute"> | Pick<PoolConnection, "execute">;
+type Queryable = Pick<Pool, "execute"> | Pick<PoolConnection, "execute"> | Pick<Connection, "execute">;
+
+/** A pooled connection or a single Workers session. Both speak the callback API `executorOf` uses. */
+type Session = Queryable & {
+  beginTransaction(callback: (error: Error | null) => void): void;
+  commit(callback: (error: Error | null) => void): void;
+  rollback(callback: (error: Error | null) => void): void;
+};
+
+/**
+ * mysql2 3.13.0 added `disableEval` so the driver can parse rows without `eval`, which workerd
+ * does not provide. Hyperdrive's mysql2 guide requires that option and a connection per request.
+ * https://developers.cloudflare.com/hyperdrive/examples/connect-to-mysql/mysql-drivers-and-libraries/mysql2/
+ */
+function sessionOptions(config: ConnectionConfig): ConnectionOptions {
+  return {
+    host: config.host,
+    port: config.port,
+    user: config.user,
+    password: config.password,
+    database: config.database,
+    dateStrings: ["DATETIME", "TIMESTAMP", "DATE"],
+    timezone: "Z",
+    charset: "utf8mb4",
+    disableEval: true,
+    // A keep-alive timer would outlive the request and touch the socket from another turn.
+    enableKeepAlive: false,
+    // Local MySQL 8.4 speaks caching_sha2_password and the Hyperdrive local socket is not TLS.
+    // mysql2 refuses to fetch the server's public key on a cleartext connection unless this is set.
+    allowPublicKeyRetrieval: true,
+  };
+}
+
+function openSession(options: ConnectionOptions): Promise<Connection> {
+  const connection = mysql.createConnection(options);
+  return new Promise((resolve, reject) => {
+    connection.query("SET time_zone = '+00:00'", (error) => {
+      if (!error) {
+        resolve(connection);
+        return;
+      }
+      connection.end(() => reject(error));
+    });
+  });
+}
+
+function endSession(connection: Connection): Promise<void> {
+  return new Promise((resolve) => {
+    connection.end(() => resolve());
+  });
+}
+
+async function transact<T>(connection: Session, done: () => void | Promise<void>, fn: (tx: Executor) => Promise<T>): Promise<T> {
+  const call = (method: "beginTransaction" | "commit" | "rollback") =>
+    new Promise<void>((resolve, reject) => connection[method]((error) => (error ? reject(error) : resolve())));
+  try {
+    await call("beginTransaction");
+    const result = await fn(executorOf(connection));
+    await call("commit");
+    return result;
+  } catch (error) {
+    await call("rollback").catch(() => {});
+    throw error;
+  } finally {
+    await done();
+  }
+}
 
 function executorOf(target: Queryable): Executor {
   // `execute()` runs statements through MySQL's binary protocol: the server prepares each distinct
@@ -57,10 +124,16 @@ function executorOf(target: Queryable): Executor {
 
 export class Mysql2Driver implements Driver {
   readonly name = "mysql2" as const;
-  readonly #pool: Pool;
-  readonly #exec: Executor;
+  /** Absent on Workers: Hyperdrive pools, and a connection cannot outlive its request. */
+  readonly #pool: Pool | undefined;
+  readonly #exec: Executor | undefined;
+  readonly #session: ConnectionOptions | undefined;
 
   constructor(config: ConnectionConfig) {
+    if (onWorkers()) {
+      this.#session = sessionOptions(config);
+      return;
+    }
     this.#pool = mysql.createPool({
       host: config.host,
       port: config.port,
@@ -81,17 +154,21 @@ export class Mysql2Driver implements Driver {
   }
 
   query(sql: string, params?: readonly Value[]) {
-    return this.#exec.query(sql, params);
+    if (this.#exec) return this.#exec.query(sql, params);
+    return this.#oneshot((exec) => exec.query(sql, params));
   }
 
   execute(sql: string, params?: readonly Value[]) {
-    return this.#exec.execute(sql, params);
+    if (this.#exec) return this.#exec.execute(sql, params);
+    return this.#oneshot((exec) => exec.execute(sql, params));
   }
 
   /** `Pool::acquire`: one connection, held until `release` (the framework parks it between queries). */
   checkout(): Promise<HeldConnection> {
+    const pool = this.#pool;
+    if (!pool) return this.#checkoutSession();
     return new Promise((resolve, reject) => {
-      this.#pool.getConnection((error, connection) => {
+      pool.getConnection((error, connection) => {
         if (error || !connection) {
           reject(error ?? new Error("couldn't acquire a connection"));
           return;
@@ -107,25 +184,44 @@ export class Mysql2Driver implements Driver {
   }
 
   async transaction<T>(fn: (tx: Executor) => Promise<T>): Promise<T> {
-    const connection = await new Promise<PoolConnection>((resolve, reject) =>
-      this.#pool.getConnection((error, connection) => (error ? reject(error) : resolve(connection))),
-    );
-    const call = (method: "beginTransaction" | "commit" | "rollback") =>
-      new Promise<void>((resolve, reject) => connection[method]((error) => (error ? reject(error) : resolve())));
-    try {
-      await call("beginTransaction");
-      const result = await fn(executorOf(connection));
-      await call("commit");
-      return result;
-    } catch (error) {
-      await call("rollback").catch(() => {});
-      throw error;
-    } finally {
-      connection.release();
+    const pool = this.#pool;
+    if (!pool) {
+      const connection = await openSession(this.#sessionOptions());
+      return transact(connection, () => endSession(connection), fn);
     }
+    const connection = await new Promise<PoolConnection>((resolve, reject) =>
+      pool.getConnection((error, connection) => (error ? reject(error) : resolve(connection))),
+    );
+    return transact(connection, () => connection.release(), fn);
   }
 
   close(): Promise<void> {
-    return new Promise((resolve, reject) => this.#pool.end((error) => (error ? reject(error) : resolve())));
+    const pool = this.#pool;
+    if (!pool) return Promise.resolve();
+    return new Promise((resolve, reject) => pool.end((error) => (error ? reject(error) : resolve())));
+  }
+
+  #sessionOptions(): ConnectionOptions {
+    if (!this.#session) throw new Error("couldn't acquire a connection");
+    return this.#session;
+  }
+
+  async #checkoutSession(): Promise<HeldConnection> {
+    const connection = await openSession(this.#sessionOptions());
+    const exec = executorOf(connection);
+    return {
+      query: (sql, params) => exec.query(sql, params),
+      execute: (sql, params) => exec.execute(sql, params),
+      release: () => endSession(connection),
+    };
+  }
+
+  async #oneshot<T>(run: (exec: Executor) => Promise<T>): Promise<T> {
+    const held = await this.#checkoutSession();
+    try {
+      return await run(held);
+    } finally {
+      await Promise.resolve(held.release());
+    }
   }
 }

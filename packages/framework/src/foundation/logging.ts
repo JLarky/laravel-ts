@@ -15,6 +15,7 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { parseEnv } from "node:util";
+import { onWorkers } from "../runtime/host.ts";
 import { Context } from "./context.ts";
 import {
   CACHE_TARGET,
@@ -556,6 +557,7 @@ export function initLogging(env: Record<string, string | undefined> = envFromPro
 
 /** The process's environment, with a `.env` file's variables under it, as the application reads its settings. */
 function envFromProcess(): Record<string, string | undefined> {
+  if (onWorkers()) throw new Error("Workers logging is configured from env bindings, not .env or process.env");
   let file: NodeJS.Dict<string> = {};
   try {
     file = parseEnv(readFileSync(".env", "utf8"));
@@ -565,8 +567,27 @@ function envFromProcess(): Record<string, string | undefined> {
   return { ...file, ...process.env };
 }
 
+/** One line, without the trailing newline `console` adds itself. */
+function consoleLine(write: (line: string) => void): LineWriter {
+  return (line) => {
+    write(line.endsWith("\n") ? line.slice(0, -1) : line);
+  };
+}
+
 /** Each destination's writer: standard error, standard output, or a daily file in `storage/logs`. */
 function writerFor(destination: Destination, config: LoggingConfig): LineWriter | undefined {
+  // Workers have no log directory. Every channel that would write a stream or a file goes to the console.
+  if (onWorkers()) {
+    switch (destination) {
+      case "stdout":
+        return consoleLine((line) => console.log(line));
+      case "stderr":
+      case "daily":
+        return consoleLine((line) => console.error(line));
+      default:
+        return undefined;
+    }
+  }
   switch (destination) {
     case "stderr":
       return (line) => {

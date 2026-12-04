@@ -1,15 +1,13 @@
 import process from "node:process";
-import { createInterface } from "node:readline/promises";
-import { configFromEnv, db, detectDriver, runMigrations, setRequestContextResolver } from "../db/index.ts";
+import { configFromEnv, db, detectDriver, runMigrations, setRequestContextResolver, withWorkerConnection } from "../db/index.ts";
 import { DatabaseManager } from "../db/manager.ts";
 import { httpHandler } from "../http/middleware.ts";
 import { Router } from "../http/router.ts";
-import { serve } from "../runtime/serve.ts";
-import { superviseIfRequested } from "../runtime/supervise.ts";
+import { onWorkers } from "../runtime/host.ts";
 import { registerCache } from "../cache/manager.ts";
 import { createDispatcher, Dispatcher } from "../events/index.ts";
 import { Boot } from "./boot.ts";
-import { loadConfig, type AppConfig, type DatabaseEnv } from "./config.ts";
+import { envFromBindings, loadConfig, type AppConfig, type DatabaseEnv } from "./config.ts";
 import { App, Context } from "./context.ts";
 import { kernelHandler } from "./kernel.ts";
 import { initLogging } from "./logging.ts";
@@ -74,8 +72,8 @@ class ApplicationBuilder {
     return this;
   }
 
-  create(): Application {
-    const config = loadConfig();
+  create(bindings?: object): Application {
+    const config = loadConfig(bindings);
     const routing = new Routing();
     for (const register of this.#routeFiles) register(routing);
     return new Application(config, routing.build(), this.#migrations, this.#eventHooks);
@@ -86,6 +84,7 @@ export class Application {
   readonly config: AppConfig;
   readonly handle: (request: Request) => Promise<Response>;
   readonly #migrations: Migrations | undefined;
+  #databaseConfigured = false;
 
   static configure(): ApplicationBuilder {
     return new ApplicationBuilder();
@@ -123,15 +122,23 @@ export class Application {
     );
   }
 
+  /** Point the shared database at this app's config. Safe to call more than once, before the first query. */
+  prepareDatabase(): void {
+    this.#configureDatabase();
+  }
+
   async runCli(args = process.argv.slice(2)): Promise<void> {
     // `Application::run` installs the logger for every command before its work starts.
     initLogging();
     const [command, ...flags] = args;
     if (command === "serve" && flags.length === 0) {
       // The supervisor must not open a pool of its own; only the children serve and connect.
+      // Loaded lazily so the Worker bundle does not pull in the CLI server or the supervisor.
       const maxConnections = configFromEnv(this.config.database).maxConnections;
+      const { superviseIfRequested } = await loadModule<typeof import("../runtime/supervise.ts")>("../runtime/supervise.ts");
       if (await superviseIfRequested(maxConnections)) return;
       this.#configureDatabase();
+      const { serve } = await loadModule<typeof import("../runtime/serve.ts")>("../runtime/serve.ts");
       await serve(this.handle, this.config.host, this.config.port);
       return;
     }
@@ -160,13 +167,49 @@ export class Application {
   }
 
   #configureDatabase(): void {
+    if (this.#databaseConfigured) return;
     const env = this.config.database;
     db.configure({ ...configFromEnv(env), driver: detectDriver(env) });
+    this.#databaseConfigured = true;
   }
+}
+
+/**
+ * Serve one request on Cloudflare Workers. `bindings` is the Worker's `env`: config and logging
+ * read it instead of `.env` or `process.env`. The isolate keeps one application; each request
+ * opens its own MySQL connection and closes it before this promise resolves.
+ */
+export function handleWorkerRequest(
+  configureApp: () => { create(bindings?: object): Application },
+  request: Request,
+  bindings: object,
+): Promise<Response> {
+  const app = workerApplication ??= startWorker(configureApp, bindings);
+  const handle = () => app.handle(request);
+  if (!onWorkers()) return handle();
+  return withWorkerConnection(handle);
+}
+
+let workerApplication: Application | undefined;
+
+function startWorker(
+  configureApp: () => { create(bindings?: object): Application },
+  bindings: object,
+): Application {
+  const app = configureApp().create(bindings);
+  initLogging(envFromBindings(bindings));
+  app.prepareDatabase();
+  return app;
+}
+
+/** A non-literal `import()` so the Worker bundler does not pull the CLI into the bundle. */
+function loadModule<T>(specifier: string): Promise<T> {
+  return import(specifier) as Promise<T>;
 }
 
 async function confirmMigrations(): Promise<boolean> {
   if (!process.stdin.isTTY) throw new Error("Use migrate --force to run migrations in production without a prompt");
+  const { createInterface } = await loadModule<typeof import("node:readline/promises")>("node:readline/promises");
   const input = createInterface({ input: process.stdin, output: process.stdout });
   try {
     console.warn("The application is in production.");

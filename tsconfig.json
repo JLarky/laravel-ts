@@ -10,5 +10,5 @@
     "strict": true,
     "noEmit": true
   },
-  "include": ["packages/framework/src/**/*.ts", "app/models/**/*.ts", "app/http/**/*.ts", "app/routes/**/*.ts"]
+  "include": ["packages/framework/src/**/*.ts", "app/models/**/*.ts", "app/http/**/*.ts", "app/routes/**/*.ts", "app/worker.ts"]
 }

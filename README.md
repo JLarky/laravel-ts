@@ -1,6 +1,6 @@
 # laravel-ts
 
-A TypeScript port of the slice of **Laravel for Rust** (MIT) that Laravel's 2026 chirper benchmark exercises. The same code runs on **Node 24, Bun and Deno**. AI coding agents (Codex, Claude, Cursor and OpenCode models) wrote it, cross-reviewing each other's work against the Rust source.
+A TypeScript port of the slice of **Laravel for Rust** (MIT) that Laravel's 2026 chirper benchmark exercises. The same code runs on **Node 24, Bun, Deno, and Cloudflare Workers**. AI coding agents (Codex, Claude, Cursor and OpenCode models) wrote it, cross-reviewing each other's work against the Rust source.
 
 The benchmark lives in a separate repo, which includes this one as a submodule: **[JLarky/laravel-framework-benchmarking-2026](https://github.com/JLarky/laravel-framework-benchmarking-2026)** (see its `LARAVEL-TS.md` for results and how to reproduce them).
 
@@ -32,6 +32,29 @@ deno run --no-check -A app/main.ts serve
 ```
 
 Conformance: start any build of the app, then run `node conformance/run.ts http://127.0.0.1:<port>`. It passes 26/26 on Node, Bun and Deno. See `conformance/README.md`.
+
+## Cloudflare Workers
+
+`app/worker.ts` exports the Worker's `fetch` handler and reuses the same application as `node app/main.ts serve`. `npm run dev:worker` starts it under workerd (`wrangler dev` on `127.0.0.1:18787`).
+
+Config is the Worker `env` (`APP_ENV`, `APP_DEBUG`, `APP_URL`, and the rest), not `.env` or `process.env`. `wrangler.jsonc` sets `compatibility_flags: ["nodejs_compat"]` and a `HYPERDRIVE` binding. MySQL goes through that binding with `mysql2` (v3.13.0 or later; this repo depends on `^3.14.0`) and `disableEval: true`, which is what [Hyperdrive's mysql2 guide](https://developers.cloudflare.com/hyperdrive/examples/connect-to-mysql/mysql-drivers-and-libraries/mysql2/) requires. Each request opens one connection and closes it before the response returns. Hyperdrive holds the pool. workerd cannot reuse a socket across requests.
+
+For local `wrangler dev`, the binding's `localConnectionString` is `mysql://chirper:chirper@127.0.0.1:33062/chirper_ts_workers`. Miniflare rejects a Hyperdrive connection string with an empty password, and the shared MySQL's `root` account has none, so this user is only for the Worker. Create it once, then migrate with `root` the way the Node CLI expects:
+
+```sh
+mysql -h 127.0.0.1 -P 33062 -u root -e "CREATE DATABASE IF NOT EXISTS chirper_ts_workers; CREATE USER IF NOT EXISTS 'chirper'@'%' IDENTIFIED BY 'chirper'; GRANT ALL ON chirper_ts_workers.* TO 'chirper'@'%';"
+```
+
+The Workers session also sets `allowPublicKeyRetrieval`, because this server's password login is `caching_sha2_password` and the local socket is not TLS. `mysql2` will not fetch the server public key on a cleartext connection without that option.
+
+Create and migrate that database with the Node CLI before starting the Worker:
+
+```sh
+DATABASE_URL=mysql://root@127.0.0.1:33062/chirper_ts_workers node app/main.ts migrate --force
+npm run dev:worker
+```
+
+The `serve` / `migrate` CLI and the `WEB_CONCURRENCY` supervisor are not part of the Worker. Run those on Node, Bun, or Deno. Logs from the Worker go to the console, not to `storage/logs`.
 
 ## Parity highlights
 

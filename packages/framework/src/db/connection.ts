@@ -1,5 +1,7 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { onWorkers } from "../runtime/host.ts";
 import { configFromEnv } from "./config.ts";
-import type { ConnectionConfig, Driver, ExecResult, Executor, Row, Value } from "./driver.ts";
+import type { ConnectionConfig, Driver, ExecResult, Executor, HeldConnection, Row, Value } from "./driver.ts";
 import { Builder } from "./builder.ts";
 import { Hooks, type SqlDriver } from "./diagnostics.ts";
 import { Parking, type ConnectionLease } from "./pools.ts";
@@ -8,13 +10,20 @@ import { runRead, runWrite } from "./query.ts";
 import { transactions } from "./scope.ts";
 import { Schema } from "./schema.ts";
 
+/**
+ * The connection checked out for the Worker request in progress. workerd rejects I/O objects
+ * reused from another request, so the pool in {@link Parking} is not used on Workers: Hyperdrive
+ * pools, and this scope holds one connection until the request's response is ready.
+ */
+const workerConnection = new AsyncLocalStorage<HeldConnection>();
+
 export type DriverName = "mysql2" | "bun";
 
 function processEnv(): Record<string, string | undefined> {
   return (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 }
 
-/** `DB_DRIVER` (`mysql2` | `bun`), else `bun` when running on Bun and `mysql2` on Node and Deno. */
+/** `DB_DRIVER` (`mysql2` | `bun`), else `bun` on Bun and `mysql2` on Node, Deno, and Workers. */
 export function detectDriver(env = processEnv()): DriverName {
   const requested = env.DB_DRIVER?.toLowerCase();
   if (requested) {
@@ -53,7 +62,10 @@ export class Database {
   configure(config: Partial<ConnectionConfig> & { driver?: DriverName }): this {
     if (this.#driver) throw new Error("database already connected; configure before the first query");
     const { driver, ...rest } = config;
-    this.#config = { ...configFromEnv(), ...rest };
+    // A Worker passes Hyperdrive's endpoint in `rest`. Merging `process.env` first would read the
+    // host's `DATABASE_URL`, which this isolate does not use.
+    if (onWorkers()) this.#config = rest as ConnectionConfig;
+    else this.#config = { ...configFromEnv(), ...rest };
     this.#name = driver;
     return this;
   }
@@ -102,6 +114,7 @@ export class Database {
    * `lease` (`connection.rs:186`) locks the pools again and checks out of the writer.
    */
   lease(read: boolean, state: RoutingState | undefined): Promise<ConnectionLease> {
+    if (onWorkers()) return Promise.resolve(workerLease());
     const pools = this.#poolGroup();
     if (read && pools.reader !== undefined && !(state?.usesWriter(pools.sticky) ?? true)) {
       return pools.reader;
@@ -171,3 +184,21 @@ export class Transaction {
 }
 
 export const db = new Database();
+
+/** Run `fn` on a connection opened for this Worker request and closed when `fn` settles. */
+export async function withWorkerConnection<T>(fn: () => Promise<T>): Promise<T> {
+  const driver = await db.driver();
+  const held = await driver.checkout();
+  try {
+    return await workerConnection.run(held, fn);
+  } finally {
+    await Promise.resolve(held.release());
+  }
+}
+
+/** The request's connection, checked out by {@link withWorkerConnection}. `finish` does not release it. */
+function workerLease(): ConnectionLease {
+  const held = workerConnection.getStore();
+  if (!held) throw new Error("couldn't acquire a connection");
+  return { connection: held, finish() {} };
+}

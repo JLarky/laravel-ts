@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "laravel-ts-chirper",
+  "main": "app/worker.ts",
+  "compatibility_date": "2026-12-04",
+  // mysql2 on Workers needs Node.js compatibility. Hyperdrive's mysql2 guide sets this flag.
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    "APP_ENV": "production",
+    "APP_DEBUG": "false",
+    "APP_URL": "http://127.0.0.1:18787"
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "11111111-1111-4111-8111-111111111111",
+      "localConnectionString": "mysql://chirper:chirper@127.0.0.1:33062/chirper_ts_workers"
+    }
+  ]
+}
