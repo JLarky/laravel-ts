@@ -1,5 +1,6 @@
 {
   "name": "laravel-ts",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "workspaces": [

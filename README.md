@@ -1,5 +1,7 @@
 # laravel-ts
 
+> **Not official.** laravel-ts ports Laravel Rust as directly as we can, but it exists mainly for benchmarking. It is not affiliated with, endorsed by, or supported by Laravel or the Laravel Rust authors, and an official port may replace it at any time. "Laravel" is a trademark of its owner. MIT licensed; see [LICENSE](LICENSE). It keeps Laravel Rust's MIT notice, since the app mirrors `laravel-rust/src` file by file.
+
 A TypeScript port of the slice of **Laravel for Rust** (MIT) that Laravel's 2026 chirper benchmark exercises. The same code runs on **Node 24, Bun, Deno, and Cloudflare Workers**. AI coding agents (Codex, Claude, Cursor and OpenCode models) wrote it, cross-reviewing each other's work against the Rust source.
 
 The benchmark lives in a separate repo, which includes this one as a submodule: **[JLarky/laravel-framework-benchmarking-2026](https://github.com/JLarky/laravel-framework-benchmarking-2026)** (see its `LARAVEL-TS.md` for results and how to reproduce them).
