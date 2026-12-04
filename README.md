@@ -9,7 +9,7 @@ The benchmark lives in a separate repo, which includes this one as a submodule: 
 | Path | What |
 |---|---|
 | `app/` | The chirper app. It mirrors `laravel-rust/src` file by file and is the API contract. |
-| `packages/framework/` | `@laravel-ts/framework`: `/http` (router, route-model binding, middleware, JSON and HTML error pages), `/foundation` (Application builder, env config, `serve` / `migrate` CLI) `/db` (MySQL pool, query builder, Model, `belongsTo` eager loading, paginator, schema and migrations) and `/validation` (rules, `input()` validated types, request integration and the 422 response). |
+| `packages/framework/` | `@laravel-ts/framework`: `/http` (router, route-model binding, middleware, JSON and HTML error pages), `/foundation` (Application builder, env config, `serve` / `migrate` CLI) `/db` (MySQL pool, query builder, Model, `belongsTo` eager loading, paginator, schema and migrations), `/validation` (rules, `input()` validated types, request integration and the 422 response), `/cache`, `/events`, and `/queue`. |
 | `packages/framework/HTTP_PARITY.md`, `DB_PARITY.md`, `VALIDATION_PARITY.md` | What was ported from Laravel Rust, what was skipped, and why. |
 | `conformance/` | 26 golden HTTP fixtures captured from the real Laravel Rust app, and a byte-level diff runner. |
 | `PLAN.md` | The original plan and the contract the agent workers followed. |
@@ -55,6 +55,12 @@ npm run dev:worker
 ```
 
 The `serve` / `migrate` CLI and the `WEB_CONCURRENCY` supervisor are not part of the Worker. Run those on Node, Bun, or Deno. Logs from the Worker go to the console, not to `storage/logs`.
+
+## Queue
+
+`@laravel-ts/framework/queue` ports the Laravel Rust queue core: jobs (`job(Class, spec)` in place of `#[derive(Job)]`), the version-1 payload, dispatch and `after_commit`, the sync and database drivers, the jobs / failed_jobs / batch migrations, the worker (tries, backoff, timeouts, `max_errors`, failed jobs), middleware, callbacks, chains, batches, debounce, events, the fake, and the `queue:*` commands. The commands load lazily from `Application.runCli`, so they stay out of the Worker bundle.
+
+Not ported: the Redis driver (`src/queue/redis.rs`), the SQS driver (`src/queue/sqs.rs`), and Laravel Cloud (`src/queue/cloud.rs`). Naming one of those connections and opening it throws the same feature error the Rust crate raises when the feature is off. A JavaScript timeout races the job; it cannot cancel the running function the way a Rust abort does.
 
 ## Parity highlights
 

@@ -83,6 +83,7 @@ class ApplicationBuilder {
 export class Application {
   readonly config: AppConfig;
   readonly handle: (request: Request) => Promise<Response>;
+  readonly #app: App;
   readonly #migrations: Migrations | undefined;
   #databaseConfigured = false;
 
@@ -105,6 +106,7 @@ export class Application {
     // `Application` builds what every request's context is made of (`context/mod.rs::App`): the
     // config, the container, and the one `Boot` that registers the services a request resolves.
     const app = new App(config);
+    this.#app = app;
     const dispatcher = createDispatcher();
     for (const hook of eventHooks) hook(dispatcher, config);
     app.services.instance(Dispatcher, dispatcher);
@@ -125,6 +127,16 @@ export class Application {
   /** Point the shared database at this app's config. Safe to call more than once, before the first query. */
   prepareDatabase(): void {
     this.#configureDatabase();
+  }
+
+  /** The application's container, so a command can register a manager without a request. */
+  services(): App["services"] {
+    return this.#app.services;
+  }
+
+  /** Run `fn` inside an application context (`Context::scope`). */
+  enter<T>(fn: () => T): T {
+    return Context.create(this.#app, undefined).scope(fn);
   }
 
   async runCli(args = process.argv.slice(2)): Promise<void> {
@@ -163,7 +175,18 @@ export class Application {
       return;
     }
 
-    throw new Error("Usage: serve | migrate [--force]");
+    if (command?.startsWith("queue:")) {
+      this.#configureDatabase();
+      const { runQueueCommand } = await loadModule<typeof import("../queue/commands.ts")>("../queue/commands.ts");
+      try {
+        await runQueueCommand(this, args);
+      } finally {
+        await db.close();
+      }
+      return;
+    }
+
+    throw new Error("Usage: serve | migrate [--force] | queue:work | queue:failed | queue:retry | queue:batches");
   }
 
   #configureDatabase(): void {
