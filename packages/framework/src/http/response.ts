@@ -1,4 +1,5 @@
 import { errorPage, htmlEscape, reasonPhrase } from "./error-page.ts";
+import { AppError } from "../storage/app-error.ts";
 
 export { htmlEscape };
 
@@ -54,10 +55,14 @@ export const PENDING_FILE = Symbol("laravel.pendingFile");
 /** `storage/web.rs` `PendingStorage`. The boundary removes it; this slice never sets it. */
 export const PENDING_STORAGE = Symbol("laravel.pendingStorage");
 
+/**
+ * Only the framework's own error types choose a status (`errors/mod.rs`); anything else, such as an
+ * HTTP-client response error or a driver error that happens to carry `status`, is a 500.
+ */
 function errorStatus(error: unknown): number {
   if (error instanceof HttpError) return error.status;
-  if (typeof error === "object" && error !== null && "status" in error && typeof (error as { status: unknown }).status === "number") {
-    return (error as { status: number }).status;
+  if (error instanceof AppError && Number.isInteger(error.status) && error.status >= 400 && error.status <= 599) {
+    return error.status;
   }
   return 500;
 }

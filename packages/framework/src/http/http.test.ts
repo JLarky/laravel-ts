@@ -238,3 +238,12 @@ test("request context keeps concurrent pagination URLs separate", async () => {
   assert.deepEqual(second, { page: "2", current: "http://localhost/api/v1/page?page=2" });
   assert.equal(currentRequest(), undefined);
 });
+
+test("only framework errors choose the response status", async () => {
+  const { renderError } = await import("./response.ts");
+  const { AppError } = await import("../storage/app-error.ts");
+  const request = new Request("http://localhost/x", { headers: { accept: "application/json" } });
+  const foreign = Object.assign(new Error("upstream said 404"), { status: 404 });
+  assert.equal(renderError(foreign, request, true, false).status, 500);
+  assert.equal(renderError(new AppError(403, undefined, "nope"), request, true, false).status, 403);
+});
