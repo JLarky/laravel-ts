@@ -66,6 +66,12 @@ The `serve` / `migrate` CLI and the `WEB_CONCURRENCY` supervisor are not part of
 
 Not ported: the Redis driver (`src/queue/redis.rs`), the SQS driver (`src/queue/sqs.rs`), and Laravel Cloud (`src/queue/cloud.rs`). Naming one of those connections and opening it throws the same feature error the Rust crate raises when the feature is off. A JavaScript timeout races the job; it cannot cancel the running function the way a Rust abort does.
 
+## HTTP client (`@laravel-ts/framework/client`)
+
+Outgoing requests use the runtime `fetch` API (Node, Bun, Deno, Workers). The module helpers (`get`, `post`, …) use the application `Client` registered in `Application` (like Laravel Rust’s `providers.rs`). Pending requests support base URLs, query/form/JSON/multipart bodies, attachments, timeouts, retries with backoff and `retry_when`, `ensureSuccessful`, fakes (`fake`, sequences, `assert_sent`), and a buffered `stream()` helper.
+
+Not ported from `laravel-rust-client`: reqwest transport hooks beyond redirect policy (`configureTransport` accepts a small `TransportBuilder`), per-chunk network streaming timeouts (buffered `fetch` reads the full body), connection-pool identity tests, SSE `events()`, `fake_image` PNG helpers, and OpenTelemetry client spans.
+
 ## Parity highlights
 
 - The JSON is byte-identical to Laravel Rust's, including paginator links and meta, timestamp format and eager-loaded author nesting.

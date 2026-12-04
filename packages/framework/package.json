@@ -13,7 +13,8 @@
     "./crypt": "./src/crypt/index.ts",
     "./cookie": "./src/cookie/index.ts",
     "./session": "./src/session/index.ts",
-    "./queue": "./src/queue/index.ts"
+    "./queue": "./src/queue/index.ts",
+    "./client": "./src/client/index.ts"
   },
   "dependencies": {
     "mysql2": "^3.14.0"
