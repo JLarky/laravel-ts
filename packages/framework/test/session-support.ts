@@ -54,12 +54,16 @@ export async function send(
     const existing = headers.get("cookie");
     headers.set("cookie", existing === null ? sent : `${existing}; ${sent}`);
   }
-  const request = new Request(new URL(path, app.config.url), {
+  const requestInit: RequestInit & { duplex?: "half" } = {
     method,
     headers,
     body: init.body ?? undefined,
     duplex: init.duplex,
-  } as RequestInit);
+  };
+  if (init.body !== undefined && init.body !== null && method !== "GET" && method !== "HEAD") {
+    requestInit.duplex ??= "half";
+  }
+  const request = new Request(new URL(path, app.config.url), requestInit);
   const run = () => app.handle(request);
   if (init.plaintext !== undefined) return withPlaintextCookies(init.plaintext, run);
   return run();

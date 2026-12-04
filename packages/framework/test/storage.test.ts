@@ -1,6 +1,7 @@
 // Port of `laravel-rust-0.1.4/tests/storage.rs` (local, read-through, fakes; no S3/Cloud).
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { link, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import process from "node:process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -134,6 +135,41 @@ test("S3 disk without feature errors like Rust", () => {
     () => manager.disk("s3"),
     (e) => e instanceof AppError && String(e).includes("enable the `s3` feature"),
   );
+});
+
+test("local confinement rejects symlink escapes and identity aliases", async () => {
+  if (process.platform === "win32") return;
+  const root = await fixtureRoot();
+  await withContext(async () => {
+    const manager = new StorageManager(fixtureConfig(), root);
+    const disk = manager.disk("primary");
+    await disk.put("real/file.txt", "safe");
+    const outside = await mkdtemp(path.join(tmpdir(), "storage-outside-"));
+    await writeFile(path.join(outside, "secret.txt"), "secret");
+    await symlink(outside, path.join(root, "primary", "escape"));
+    assert.ok(await disk.get("escape/secret.txt").catch((e) => e instanceof AppError));
+    assert.ok(await disk.put("escape/secret.txt", "overwrite").catch((e) => e instanceof AppError));
+    assert.ok(await disk.delete("escape/secret.txt").catch((e) => e instanceof AppError));
+    assert.equal(await readFile(path.join(outside, "secret.txt"), "utf8"), "secret");
+    await symlink("real", path.join(root, "primary", "alias"));
+    assert.ok(await disk.moveTo("real/file.txt", "alias/file.txt").catch((e) => e));
+    await link(
+      path.join(root, "primary", "real", "file.txt"),
+      path.join(root, "primary", "hardlink"),
+    );
+    assert.ok(await disk.copy("real/file.txt", "hardlink").catch((e) => e));
+    const alias = await manager.build({ driver: "local", config: { root: path.join(root, "primary") } });
+    assert.ok(await disk.moveToDisk(alias, "real/file.txt").catch((e) => e));
+    assert.equal(new TextDecoder().decode(await disk.get("real/file.txt")), "safe");
+    for (const bad of ["../outside", "/absolute", "real/../../escape", "real\\file", "bad\0name"]) {
+      const invalid = await disk.put(bad, "no").catch((e) => e);
+      assert.ok(invalid instanceof AppError && invalid.is(InvalidPath));
+      assert.equal(invalid.status, 500);
+      assert.ok((await disk.get(bad).catch((e) => e)) instanceof AppError);
+    }
+    await rm(outside, { recursive: true, force: true });
+  });
+  await rm(root, { recursive: true, force: true });
 });
 
 test("fakes are isolated", async () => {

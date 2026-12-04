@@ -2,12 +2,14 @@
  * Local disk driver (`storage/local.rs`). Loaded only on Node-style runtimes via dynamic import.
  */
 
-import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rename, rm, lstat, stat, writeFile } from "node:fs/promises";
 import { createReadStream as createSyncReadStream } from "node:fs";
 import path from "node:path";
 import { constants as fsConstants } from "node:fs";
 import { Context } from "../foundation/context.ts";
+import { AppError } from "./app-error.ts";
 import { io, notFound, invalidPath } from "./error.ts";
+import { normalize } from "./normalize.ts";
 import type { LocalDriver as ILocalDriver, LocalDriverOptions, LocalFake } from "./local-driver.ts";
 import { mimeFromPath } from "./mime.ts";
 import { TEMPORARY_PREFIX } from "./normalize.ts";
@@ -21,26 +23,37 @@ async function ensureRoot(root: string): Promise<void> {
   await mkdir(root, { recursive: true });
 }
 
-function resolveUnderRoot(root: string, relative: string): string {
-  const resolved = path.resolve(root, relative);
+/**
+ * Resolve a relative path under `root`, rejecting `..`, absolute paths, and symlink escapes
+ * (`cap_std::Dir`, `storage.rs` confinement tests).
+ */
+async function confinedAbsolute(root: string, relative: string): Promise<string> {
+  const normalized = normalize(relative, false);
+  const segments = normalized === "" ? [] : normalized.split("/");
   const rootResolved = path.resolve(root);
-  if (resolved !== rootResolved && !resolved.startsWith(rootResolved + path.sep)) {
+  let current = rootResolved;
+  for (let index = 0; index < segments.length; index++) {
+    const segment = segments[index]!;
+    const next = path.join(current, segment);
+    try {
+      const st = await lstat(next);
+      if (st.isSymbolicLink()) throw invalidPath(normalized, "path escapes the disk root");
+      current = next;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return path.join(current, ...segments.slice(index));
+      }
+      throw io(normalized, error as NodeJS.ErrnoException);
+    }
+  }
+  if (current !== rootResolved && !current.startsWith(rootResolved + path.sep)) {
     throw invalidPath(relative, "path escapes the disk root");
   }
-  return resolved;
-}
-
-async function openFileNoFollow(root: string, relative: string, flags: number) {
-  const absolute = resolveUnderRoot(root, relative);
-  try {
-    return await open(absolute, flags);
-  } catch (error) {
-    throw io(relative, error as NodeJS.ErrnoException);
-  }
+  return current;
 }
 
 async function fileMetadata(root: string, relative: string): Promise<Metadata> {
-  const absolute = resolveUnderRoot(root, relative);
+  const absolute = await confinedAbsolute(root, relative);
   let st;
   try {
     st = await stat(absolute);
@@ -81,31 +94,28 @@ export class LocalDriverImpl implements ILocalDriver {
   async readRange(relative: string, range?: string): Promise<ReadFile> {
     await this.init();
     const metadata = await fileMetadata(this.root, relative);
-    const absolute = resolveUnderRoot(this.root, relative);
-    const flags = fsConstants.O_RDONLY | (process.platform !== "win32" ? fsConstants.O_NOFOLLOW : 0);
-    const handle = await open(absolute, flags);
+    const absolute = await confinedAbsolute(this.root, relative);
     let skip = 0;
     if (range !== undefined) {
       const parsed = byteRange(range, metadata.size);
-      if (parsed) {
-        skip = parsed.start;
-        await handle.read(new Uint8Array(0), 0, 0, skip);
-      }
+      if (parsed) skip = parsed.start;
     }
-    const stream = createSyncReadStream(absolute, { fd: handle.fd, start: skip, autoClose: true });
+    const stream = createSyncReadStream(absolute, { start: skip });
     return { metadata, stream: readFileStream(stream) };
   }
 
   async write(relative: string, stream: AsyncIterable<Uint8Array>): Promise<void> {
     Context.expect("local storage write");
     await this.init();
-    const normalized = path.posix.normalize(relative.replace(/\\/g, "/"));
+    const normalized = normalize(relative.replace(/\\/g, "/"), false);
     const parent = path.posix.dirname(normalized);
     const fileName = path.posix.basename(normalized);
     if (!fileName || fileName === ".") {
       throw invalidPath(relative, "the path has no file name");
     }
-    const parentAbs = parent === "." ? this.root : resolveUnderRoot(this.root, parent);
+    const parentAbs = parent === "."
+      ? path.resolve(this.root)
+      : await confinedAbsolute(this.root, parent);
     await mkdir(parentAbs, { recursive: true });
     const tempName = `${TEMPORARY_PREFIX}${randomString(26)}`;
     const tempAbs = path.join(parentAbs, tempName);
@@ -133,7 +143,7 @@ export class LocalDriverImpl implements ILocalDriver {
 
   async delete(relative: string): Promise<void> {
     await this.init();
-    const absolute = resolveUnderRoot(this.root, relative);
+    const absolute = await confinedAbsolute(this.root, relative);
     try {
       await rm(absolute, { force: true });
     } catch (error) {
@@ -144,16 +154,17 @@ export class LocalDriverImpl implements ILocalDriver {
 
   async makeDirectory(relative: string): Promise<void> {
     await this.init();
-    const absolute = resolveUnderRoot(this.root, relative);
+    const absolute = await confinedAbsolute(this.root, relative);
     await mkdir(absolute, { recursive: true });
   }
 
   async directoryExists(relative: string): Promise<boolean> {
     await this.init();
     try {
-      const st = await stat(resolveUnderRoot(this.root, relative));
+      const st = await stat(await confinedAbsolute(this.root, relative));
       return st.isDirectory();
     } catch (error) {
+      if (error instanceof AppError) throw error;
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
       throw error;
     }
@@ -162,7 +173,7 @@ export class LocalDriverImpl implements ILocalDriver {
   async deleteDirectory(relative: string): Promise<void> {
     await this.init();
     if (relative === "") throw invalidPath(relative, "can't delete the disk root");
-    const absolute = resolveUnderRoot(this.root, relative);
+    const absolute = await confinedAbsolute(this.root, relative);
     try {
       await rm(absolute, { recursive: true, force: true });
     } catch (error) {
@@ -173,11 +184,18 @@ export class LocalDriverImpl implements ILocalDriver {
 
   async *list(prefix: string, recursive: boolean, directories: boolean): AsyncGenerator<string> {
     await this.init();
+    const normalized = normalize(prefix, true);
     const queue: Array<{ prefix: string; entries?: Promise<import("node:fs").Dirent[]> }> = [
-      { prefix, entries: readdir(resolveUnderRoot(this.root, prefix || "."), { withFileTypes: true }).catch((e) => {
-        if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
-        throw e;
-      }) },
+      {
+        prefix: normalized,
+        entries: readdir(
+          normalized === "" ? path.resolve(this.root) : await confinedAbsolute(this.root, normalized),
+          { withFileTypes: true },
+        ).catch((e) => {
+          if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+          throw e;
+        }),
+      },
     ];
     while (queue.length > 0) {
       const current = queue.shift()!;
@@ -191,7 +209,7 @@ export class LocalDriverImpl implements ILocalDriver {
           if (recursive) {
             queue.push({
               prefix: child,
-              entries: readdir(resolveUnderRoot(this.root, child), { withFileTypes: true }),
+              entries: readdir(await confinedAbsolute(this.root, child), { withFileTypes: true }),
             });
           }
           if (directories) yield child;
@@ -204,8 +222,8 @@ export class LocalDriverImpl implements ILocalDriver {
 
   async rename(relative: string, destination: string): Promise<boolean> {
     await this.init();
-    const from = resolveUnderRoot(this.root, relative);
-    const to = resolveUnderRoot(this.root, destination);
+    const from = await confinedAbsolute(this.root, relative);
+    const to = await confinedAbsolute(this.root, destination);
     try {
       const st = await stat(from);
       if (!st.isFile()) return false;
@@ -235,8 +253,8 @@ export class LocalDriverImpl implements ILocalDriver {
 
   async sameFile(relative: string, other: ILocalDriver, destination: string): Promise<boolean> {
     try {
-      const a = await stat(resolveUnderRoot(this.root, relative));
-      const b = await stat(resolveUnderRoot(other.root, destination));
+      const a = await stat(await confinedAbsolute(this.root, relative));
+      const b = await stat(await confinedAbsolute(other.root, destination));
       if (process.platform === "win32") {
         return (await this.sameRoot(other)) && relative === destination;
       }

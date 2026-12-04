@@ -90,6 +90,22 @@ export function files(path: string): AsyncGenerator<string> {
   return defaultDisk().files(path);
 }
 
+export function allFiles(path: string): AsyncGenerator<string> {
+  return defaultDisk().allFiles(path);
+}
+
+export function directories(path: string): AsyncGenerator<string> {
+  return defaultDisk().directories(path);
+}
+
+export function allDirectories(path: string): AsyncGenerator<string> {
+  return defaultDisk().allDirectories(path);
+}
+
+export async function directoryExists(path: string): Promise<boolean> {
+  return defaultDisk().directoryExists(path);
+}
+
 export function url(path: string): Promise<string> {
   return diskUrl(defaultDisk(), path);
 }

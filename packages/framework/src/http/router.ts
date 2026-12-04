@@ -9,6 +9,7 @@ import { compileMiddleware, type Middleware, type Next } from "./pipeline.ts";
 import { extractArguments, intoHttp, responseBoundary } from "./handler.ts";
 import { HttpError, pendingError, renderError } from "./response.ts";
 import type { RequestState } from "./state.ts";
+import { hasStorageMounts } from "../storage/mounts.ts";
 
 export interface RouteModel<T = unknown> {
   resolveRouteBinding(value: string): Promise<T | null>;
@@ -172,9 +173,9 @@ export class Router {
     const matched = this.#table.at(path);
     if (matched === undefined) {
       const config = Context.current()?.config();
-      if (config) {
+      if (config && hasStorageMounts(config)) {
         const { serveStorage } = await import("../storage/web.ts");
-        const served = await serveStorage(request, config);
+        const served = await serveStorage(request, state, config);
         if (served) return served;
       }
       return renderError(new HttpError(404), request, false, state.debug);

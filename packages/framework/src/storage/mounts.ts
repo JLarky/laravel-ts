@@ -1,4 +1,15 @@
 import type { FilesystemsConfig, LocalDiskConfig } from "./config.ts";
+import type { AppConfig } from "../foundation/config.ts";
+import { defaultFilesystems } from "./config.ts";
+
+/** Whether the app config declares at least one local disk URL mount (`web.rs:validate`). */
+export function hasStorageMounts(config: AppConfig): boolean {
+  const filesystems = config.filesystems ?? defaultFilesystems();
+  for (const disk of filesystems.disks.values()) {
+    if (disk.driver === "local" && disk.config.mount) return true;
+  }
+  return false;
+}
 
 /** `web.rs:359` `mounted_disk` */
 export function mountedDisk(

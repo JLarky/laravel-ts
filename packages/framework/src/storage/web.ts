@@ -4,6 +4,9 @@ import { Context } from "../foundation/context.ts";
 import type { AppConfig } from "../foundation/config.ts";
 import { signPath, verify } from "../http/signed.ts";
 import { HttpError } from "../http/response.ts";
+import type { RequestState } from "../http/state.ts";
+import { DEFAULT_UPLOAD_BYTES } from "../http/middleware/limits.ts";
+import { systemNow } from "../session/clock.ts";
 import type { FilesystemsConfig } from "./config.ts";
 import { mountedDisk } from "./mounts.ts";
 import { Disk } from "./disk.ts";
@@ -61,10 +64,10 @@ export class FileResponse {
       if (isHead) {
         metadata = await this.#disk.metadata(this.#path);
       } else {
-        const read = await this.#disk.readStream(this.#path);
+        const read = await this.#disk.readForServe(this.#path, rangeHeader);
         metadata = read.metadata;
         stream = read.stream;
-        positioned = true;
+        positioned = read.positioned;
       }
     } catch (error) {
       mapNotFound(error);
@@ -150,7 +153,7 @@ async function signedRequest(
 ): Promise<SignedRequest> {
   const normalized = normalize(path, false);
   const operation = upload ? "upload" : "download";
-  const expires = Math.floor(Date.now() / 1000) + expiresSeconds;
+  const expires = Math.floor(systemNow() / 1000) + expiresSeconds;
   const query = `expires=${expires}&operation=${operation}`;
   const mount = store.kind === "local" ? store.driver.mount : undefined;
   const fake = store.kind === "local" && !store.driver.mount && store.driver.fake ? store.driver.fake.name : undefined;
@@ -200,23 +203,32 @@ export function validateFilesystemMounts(config: FilesystemsConfig): string[] {
   return errors;
 }
 
-export async function serveStorage(request: Request, config: AppConfig): Promise<Response | undefined> {
+export async function serveStorage(
+  request: Request,
+  state: RequestState,
+  config: AppConfig,
+): Promise<Response | undefined> {
   const filesystems = config.filesystems ?? defaultFilesystems();
   const match = mountedDisk(filesystems, new URL(request.url).pathname);
   if (!match) return undefined;
   const [diskName, local] = match;
-  const mount = local.mount!;
-  const tail = new URL(request.url).pathname.slice(mount.length + 1);
+  const tail = new URL(request.url).pathname.slice(match[1].mount!.length + 1);
   try {
-    return await serveFile(request, diskName, Boolean(local.public), tail, config);
+    return await serveFile(request, state, diskName, Boolean(local.public), tail, config);
   } catch (error) {
     if (error instanceof HttpError) return new Response(null, { status: error.status });
     throw error;
   }
 }
 
+function uploadLimitFor(state: RequestState): number | null {
+  const limit = state.uploadLimit === undefined ? DEFAULT_UPLOAD_BYTES : state.uploadLimit;
+  return limit;
+}
+
 async function serveFile(
   request: Request,
+  state: RequestState,
   diskName: string,
   isPublic: boolean,
   tail: string,
@@ -243,7 +255,7 @@ async function serveFile(
       url.pathname,
       url.search?.slice(1),
       [],
-      Math.floor(Date.now() / 1000),
+      Math.floor(systemNow() / 1000),
     );
     if (invalid) throw new HttpError(404);
   }
@@ -257,7 +269,13 @@ async function serveFile(
   if (upload) {
     const body = request.body;
     if (!body) throw new HttpError(413);
-    await disk.writeStream(key, readWebStream(body));
+    const maxUpload = uploadLimitFor(state);
+    const contentLength = request.headers.get("content-length");
+    if (maxUpload !== null && contentLength !== null && /^\d+$/.test(contentLength)
+      && Number(contentLength) > maxUpload) {
+      throw new HttpError(413, "The POST data is too large.");
+    }
+    await disk.writeStream(key, readWebStreamLimited(body, maxUpload));
     return new Response(null, { status: 204 });
   }
   const file = diskResponse(disk, key);
@@ -266,13 +284,20 @@ async function serveFile(
   return response;
 }
 
-async function* readWebStream(body: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
+async function* readWebStreamLimited(
+  body: ReadableStream<Uint8Array>,
+  maxBytes: number | null,
+): AsyncGenerator<Uint8Array> {
   const reader = body.getReader();
+  let total = 0;
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (value) yield value;
+      if (!value) continue;
+      total += value.byteLength;
+      if (maxBytes !== null && total > maxBytes) throw new HttpError(413, "The POST data is too large.");
+      yield value;
     }
   } finally {
     reader.releaseLock();

@@ -64,6 +64,17 @@ export class Disk {
     return this.#read(normalize(path, false));
   }
 
+  /** `FileResponse::serve` — store disks honor a single byte range; read-through streams whole files. */
+  async readForServe(path: string, range?: string): Promise<ReadFile & { positioned: boolean }> {
+    const normalized = normalize(path, false);
+    if (this.#backend.kind === "store") {
+      const read = await storeReadRange(this.#backend.store, normalized, range);
+      return { ...read, positioned: true };
+    }
+    const read = await this.#read(normalized);
+    return { ...read, positioned: false };
+  }
+
   async #read(path: string): Promise<ReadFile> {
     if (this.#backend.kind === "store") {
       return storeReadRange(this.#backend.store, path);
@@ -207,12 +218,13 @@ export class Disk {
     const to = normalize(destinationPath, false);
     const src = this.writeStoreLocal();
     const dest = destination.writeStoreLocal();
-    if (from === to && src && dest && (await src.driver.sameRoot(dest.driver))) {
+    if (src && dest && (await src.driver.sameRoot(dest.driver))) {
+      if (await sameObject(src, from, dest, to)) {
+        throw invalidPath(to, "can't transfer a file onto itself");
+      }
       if (del) {
         const renamed = await src.driver.rename(from, to);
         if (renamed) return;
-      } else if (await sameObject(src, from, dest, to)) {
-        throw invalidPath(to, "can't transfer a file onto itself");
       }
     }
     const read = await this.readStream(from);
@@ -291,6 +303,18 @@ export class Disk {
     const store = this.writeStore();
     if (store.kind === "local" && store.driver.public) return store.driver.mount;
     return undefined;
+  }
+
+  url(path: string): Promise<string> {
+    return import("./web.ts").then(({ diskUrl }) => diskUrl(this, path));
+  }
+
+  temporaryUrl(path: string, ttlSeconds: number): Promise<string> {
+    return import("./web.ts").then(({ diskTemporaryUrl }) => diskTemporaryUrl(this, path, ttlSeconds));
+  }
+
+  temporaryUploadUrl(path: string, ttlSeconds: number): Promise<import("./web.ts").SignedRequest> {
+    return import("./web.ts").then(({ diskTemporaryUploadUrl }) => diskTemporaryUploadUrl(this, path, ttlSeconds));
   }
 }
 

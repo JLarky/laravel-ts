@@ -1,10 +1,23 @@
 /** `http/upload.rs` — multipart uploads persisted to temp files. */
 
+import { readFileSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { returnedHere } from "../storage/app-error.ts";
 import { storageManager } from "../storage/manager.ts";
+
+function sniffExtension(filePath: string): string | undefined {
+  try {
+    const bytes = readFileSync(filePath).subarray(0, 12);
+    if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "png";
+    if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "jpg";
+    if (bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) return "pdf";
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export class UploadedFile {
   readonly #path: string;
@@ -45,6 +58,8 @@ export class UploadedFile {
   }
 
   extension(): string | undefined {
+    const detected = sniffExtension(this.#path);
+    if (detected) return detected;
     const dot = this.#clientName.lastIndexOf(".");
     if (dot <= 0) return undefined;
     return this.#clientName.slice(dot + 1).toLowerCase();
@@ -93,6 +108,12 @@ export class PendingStore {
       return target.putFile(this.#directory, this.#file);
     }));
     return work.then(onfulfilled, onrejected);
+  }
+
+  catch<TResult = never>(
+    onrejected?: ((reason: unknown) => TResult | PromiseLike<TResult>) | null,
+  ): Promise<string | TResult> {
+    return this.then(undefined, onrejected);
   }
 }
 
