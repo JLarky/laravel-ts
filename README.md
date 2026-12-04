@@ -58,7 +58,15 @@ The `serve` / `migrate` CLI and the `WEB_CONCURRENCY` supervisor are not part of
 
 ## Sessions
 
-`Routing.web` opts routes into cookies, sessions, and CSRF. `routes()` and `api()` stay group-less, so the chirper API and the benchmark do not start a session. The cookie jar matches Laravel's encrypted cookie (HMAC-SHA1 name prefix, then the app encrypter). Session drivers are `cookie` (the default), `file`, `database` (MySQL `sessions`), and `memory`. The Redis driver (`laravel-rust-http` `session/redis.rs`) is not ported. Auth, read replicas, and Postgres session tests are not in this slice.
+`Routing.web` opts routes into cookies, sessions, and CSRF. `routes()` and `api()` stay group-less, so the chirper API and the benchmark do not start a session. The cookie jar matches Laravel's encrypted cookie (HMAC-SHA1 name prefix, then the app encrypter). Session drivers are `cookie` (the default), `file`, `database` (MySQL `sessions`), and `memory`. The Redis driver (`laravel-rust-http` `session/redis.rs`) is not ported. Read replicas and Postgres session tests are not in this slice.
+
+## Authentication
+
+`Application.configure().withAuth(...)` registers one session guard. Nothing in auth runs unless a route opts into `Authenticate`, `AuthenticateVia`, `RedirectIfAuthenticated`, or `RequireVerifiedEmail`, or a handler asks for `Auth`. Those middleware are not part of the `web` group, so `/api/v1/chirps` and `/up` are unchanged.
+
+Ported from `laravel-rust-http` `src/auth` and `laravel-rust` `src/auth`: session login, logout, attempt, remember-me, the guest and verified-email middleware, intended redirects, policies (`Access`, `Gate`, `before`), email-verification links (temporary signed URLs, 60 minutes, SHA-1 of the address), and password-reset tokens (cache, 60 minutes, 60-second resend window). Password hashing is bcrypt `$2y$` via `bcryptjs` (pure JavaScript, no native addon), so `make` and `check` run on workerd. `make` rewrites bcryptjs's `$2a$` prefix to `$2y$`. `check` accepts `$2a$`, `$2b$`, and `$2y$`, including the PHP hashes pinned in `laravel-rust-core` `src/hash/tests.rs`.
+
+Not ported: `tests/tracing_policy.rs` (OpenTelemetry export policy, not authorization), Inertia's shared user, the broadcasting auth endpoint, mail views (`VerificationEmail`, `ResetPasswordEmail` — pass a `deliver` callback instead), the `#[Authenticatable]` / `#[policy]` / `#[auth::page]` macros (a `UserType`, `ability()`, and `AuthRegistry.page` take their place), and `current_password` as a validation rule (call `Auth.checkPassword`). The Redis session driver was already out.
 
 ## Queue
 

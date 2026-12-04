@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import process from "node:process";
 import { parseEnv } from "node:util";
 import { onWorkers } from "../runtime/host.ts";
+import { hashingFromEnv } from "../hash/index.ts";
 import { sessionFromEnv, type SessionConfig } from "../session/config.ts";
 
 export type DatabaseEnv = Readonly<Record<string, string>>;
@@ -22,6 +23,11 @@ export interface AppConfig {
   readonly port: number;
   /** Application base path for relative `body_file` / `attach` paths (`config.app.base_path`). */
   readonly basePath?: string;
+  /**
+   * Bcrypt cost (`config/hashing.rs`). Missing means 12. `envError` is set when `BCRYPT_ROUNDS`
+   * is present but not a cost bcrypt accepts; the application then refuses to start.
+   */
+  readonly hashing?: { readonly rounds: number; readonly envError?: string };
 }
 
 /** Hyperdrive's binding: the fields Cloudflare's mysql2 example passes to `createConnection`. */
@@ -108,6 +114,7 @@ function configFrom(env: Record<string, string | undefined>): AppConfig {
     previousKeys: (env.APP_PREVIOUS_KEYS ?? "").split(",").map((key) => key.trim()).filter((key) => key !== ""),
     session: sessionFromEnv(env, name ?? "Laravel"),
     url: env.APP_URL ?? "http://localhost",
+    hashing: hashingFromEnv(env.BCRYPT_ROUNDS),
     database,
     host: env.HOST || "0.0.0.0",
     port: Number(port),

@@ -117,7 +117,9 @@ export function requestInput(request: Request): Promise<InputObject> {
       const input = state !== undefined && state.input !== NO_INPUT
         ? { ...state.input, ...body } as InputObject
         : body;
-      if (state !== undefined && state.input === NO_INPUT) state.input = input as JsonMap;
+      // `TrimStrings` replaces the empty slot before the body is read. The merged value is the
+      // request's input, which a validation error flashes as the old input.
+      if (state !== undefined) state.input = input as JsonMap;
       return input;
     });
     bodyInputs.set(request, pending);

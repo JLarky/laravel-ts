@@ -14,9 +14,12 @@
     "./cookie": "./src/cookie/index.ts",
     "./session": "./src/session/index.ts",
     "./queue": "./src/queue/index.ts",
-    "./client": "./src/client/index.ts"
+    "./client": "./src/client/index.ts",
+    "./hash": "./src/hash/index.ts",
+    "./auth": "./src/auth/index.ts"
   },
   "dependencies": {
+    "bcryptjs": "2.4.3",
     "mysql2": "^3.14.0"
   },
   "scripts": {

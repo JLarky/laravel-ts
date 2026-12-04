@@ -59,6 +59,8 @@ export interface RequestState {
    * Read it with {@link currentRoute}. `route.pattern` is `http.route`.
    */
   route?: MatchedRoute;
+  /** Set when the matched route is in the `api` group, so auth can treat it as expecting JSON. */
+  api?: boolean;
   env: string;
   appUrl: string;
   debug: boolean;
