@@ -5,6 +5,8 @@ import { httpHandler } from "../http/middleware.ts";
 import { compileMiddleware, type Middleware } from "../http/pipeline.ts";
 import { Router } from "../http/router.ts";
 import { registerSessions } from "../session/drivers.ts";
+import { assertHashing } from "../hash/index.ts";
+import { AuthRegistry } from "../auth/registry.ts";
 import { onWorkers } from "../runtime/host.ts";
 import { registerCache } from "../cache/manager.ts";
 import { Client } from "../client/client.ts";
@@ -14,6 +16,7 @@ import { envFromBindings, loadConfig, type AppConfig, type DatabaseEnv } from ".
 import { App, Context } from "./context.ts";
 import { kernelHandler } from "./kernel.ts";
 import { initLogging } from "./logging.ts";
+import { HttpError, renderError } from "../http/response.ts";
 
 export type { AppConfig, DatabaseEnv } from "./config.ts";
 
@@ -70,6 +73,7 @@ class ApplicationBuilder {
   #routeFiles: ((routing: Routing) => void)[] = [];
   readonly #eventHooks: ((events: Dispatcher, config: AppConfig) => void)[] = [];
   readonly #serviceHooks: ((services: App["services"], config: AppConfig) => void)[] = [];
+  readonly #authHooks: ((auth: AuthRegistry) => void)[] = [];
   readonly #outer: Middleware[] = [];
   #configure?: (config: AppConfig) => AppConfig;
 
@@ -104,6 +108,15 @@ class ApplicationBuilder {
     return this;
   }
 
+  /**
+   * `with_auth` (`foundation/mod.rs`). Registers the session guard and auth pages. Auth stays
+   * off the request until a route's middleware or a handler asks for it.
+   */
+  withAuth(register: (auth: AuthRegistry) => void): this {
+    this.#authHooks.push(register);
+    return this;
+  }
+
   /** Middleware outside the router, so a cookie it adds is not encrypted by the `web` group. */
   withMiddleware(middleware: Middleware): this {
     this.#outer.push(middleware);
@@ -113,9 +126,18 @@ class ApplicationBuilder {
   create(bindings?: object): Application {
     const loaded = loadConfig(bindings);
     const config = this.#configure?.(loaded) ?? loaded;
+    assertHashing(config.hashing?.rounds ?? 12, config.hashing?.envError);
     const routing = new Routing();
     for (const register of this.#routeFiles) register(routing);
-    return new Application(config, routing.build(), this.#migrations, this.#eventHooks, this.#serviceHooks, this.#outer);
+    return new Application(
+      config,
+      routing.build(),
+      this.#migrations,
+      this.#eventHooks,
+      this.#serviceHooks,
+      this.#outer,
+      this.#authHooks,
+    );
   }
 }
 
@@ -139,6 +161,7 @@ export class Application {
     eventHooks: readonly ((events: Dispatcher, config: AppConfig) => void)[] = [],
     serviceHooks: readonly ((services: App["services"], config: AppConfig) => void)[] = [],
     outer: readonly Middleware[] = [],
+    authHooks: readonly ((auth: AuthRegistry) => void)[] = [],
   ) {
     this.config = config;
     this.#migrations = migrations;
@@ -164,11 +187,27 @@ export class Application {
       async () => void await app.services.resolve(DatabaseManager),
       () => cache.checkDefaultStore(),
     ]));
+    // Auth is registered only when the application opted in. The registry is resolved when a
+    // route's auth middleware or a handler asks for the user, not on the way to a response.
+    let authBlock: string | undefined;
+    if (authHooks.length > 0) {
+      const registry = new AuthRegistry();
+      for (const hook of authHooks) hook(registry);
+      const problems = registry.finish(router.paths());
+      app.services.instance(AuthRegistry, registry);
+      if (problems.length > 0) authBlock = registry.servingMessage();
+    }
     const dispatch = httpHandler((state) => router.dispatch(state));
-    this.handle = kernelHandler(
+    const handle = kernelHandler(
       outer.length === 0 ? dispatch : compileMiddleware(outer, dispatch),
       { env: config.env, debug: config.debug, appUrl: config.url, app },
     );
+    // Invalid auth pages stop HTTP the way Rust panics in the test client (`testing/request.rs`).
+    // `runCli` does not look at this, so a command still runs. Chirper never calls `withAuth`,
+    // so this branch is not on the benchmark path.
+    this.handle = authBlock === undefined
+      ? handle
+      : (request) => Promise.resolve(renderError(new HttpError(500, authBlock), request, false, config.debug));
   }
 
   /** Point the shared database at this app's config. Safe to call more than once, before the first query. */

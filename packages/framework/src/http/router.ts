@@ -78,6 +78,7 @@ export class Router {
   /** The route table, as `routing/dispatch.rs` walks matchit's tree instead of a list. A nested
    * `Router` shares its parent's table, as `Router::merge` folds routes into one tree. */
   readonly #table: PathTrie<Route>;
+  readonly #paths: string[];
   readonly #prefix: string;
   readonly #api: boolean;
   readonly #group: GroupName;
@@ -85,10 +86,16 @@ export class Router {
 
   constructor(prefix = "", api = false, parent?: Router, group?: GroupName, groupMiddleware?: readonly Middleware[]) {
     this.#table = parent ? parent.#table : new PathTrie<Route>();
+    this.#paths = parent ? parent.#paths : [];
     this.#prefix = prefix;
     this.#api = api;
     this.#group = group === undefined ? (api ? "api" : undefined) : group;
     this.#groupMiddleware = groupMiddleware;
+  }
+
+  /** Patterns registered on this table. Auth page checks read this at startup, not per request. */
+  paths(): readonly string[] {
+    return this.#paths;
   }
 
   get<Params extends object = Record<string, string>>(path: string, handler: Handler<Params>): RouteRegistration<Params> {
@@ -149,6 +156,7 @@ export class Router {
     } else {
       this.#table.insert(fullPath, route);
     }
+    this.#paths.push(fullPath);
     compileRoute(route);
     return new RouteRegistration<Params>(route);
   }
@@ -218,6 +226,7 @@ function dispatchMatched(route: Route, rawParams: string[], state: RequestState)
   }
 
   state.route = { pattern: route.path, params };
+  state.api = route.api;
 
   // `routing/table.rs:797` records the matched route on the request's span before
   // the route's middleware and handler run, so the route reaches every later log line.

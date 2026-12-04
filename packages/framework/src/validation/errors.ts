@@ -1,4 +1,9 @@
+import { Context } from "../foundation/context.ts";
 import { expectsJson, HttpError, json, RENDER_ERROR, type RendersItself } from "../http/response.ts";
+import { NO_INPUT } from "../http/state.ts";
+import { webBag } from "../session/bag.ts";
+import { back } from "../session/request.ts";
+import { Session } from "../session/session.ts";
 
 /** `mod.rs` `MAX_FAILED_FIELDS` (`invalid_input.rs:16`). */
 export const MAX_FAILED_FIELDS = 1_000;
@@ -176,16 +181,33 @@ export class InvalidInputError extends HttpError implements RendersItself {
   }
 
   /**
-   * `invalid_input.rs:render`: JSON with the field messages for a request that expects JSON,
-   * `{"message": "The email field is required.", "errors": {"email": ["The email field is required."]}}`.
-   * A browser form gets a redirect back with the errors and old input in Rust, which needs a
-   * session; this port has none, so every other request falls through to the usual error page
-   * with the same `422` and the summary as the message.
+   * `invalid_input.rs:render`: JSON for a request that expects JSON. A browser form with a
+   * session is redirected back, with the errors and the old input flashed (`errors/input.rs`
+   * leaves out `password`, `password_confirmation`, and `current_password`). Without a session
+   * the usual error page is used.
    */
   [RENDER_ERROR](request: Request, api: boolean, status: number): Response | undefined {
     if (status >= 500) return undefined;
     if (expectsJson(request, api)) return json({ message: this.message, errors: this.input }, status);
-    return undefined;
+    if (status !== 422) return undefined;
+    const state = Context.current()?.httpState();
+    const session = state === undefined ? undefined : webBag(state).session;
+    if (!(session instanceof Session)) return undefined;
+    const form = this.input.form();
+    const existing = session.get("errors");
+    const forms: Record<string, unknown> = typeof existing === "object" && existing !== null && !Array.isArray(existing)
+      ? { ...existing }
+      : {};
+    forms[form] = this.input.errors();
+    session.flash("errors", forms);
+    if (state !== undefined && state.input !== NO_INPUT) {
+      const old: Record<string, unknown> = { ...state.input };
+      delete old.password;
+      delete old.password_confirmation;
+      delete old.current_password;
+      session.flash("_old_input", old);
+    }
+    return back();
   }
 }
 
