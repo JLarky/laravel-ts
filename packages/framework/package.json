@@ -9,7 +9,10 @@
     "./db": "./src/db/index.ts",
     "./validation": "./src/validation/index.ts",
     "./cache": "./src/cache/index.ts",
-    "./events": "./src/events/index.ts"
+    "./events": "./src/events/index.ts",
+    "./crypt": "./src/crypt/index.ts",
+    "./cookie": "./src/cookie/index.ts",
+    "./session": "./src/session/index.ts"
   },
   "dependencies": {
     "mysql2": "^3.14.0"

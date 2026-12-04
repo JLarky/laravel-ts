@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import process from "node:process";
 import { parseEnv } from "node:util";
 import { onWorkers } from "../runtime/host.ts";
+import { sessionFromEnv, type SessionConfig } from "../session/config.ts";
 
 export type DatabaseEnv = Readonly<Record<string, string>>;
 
@@ -9,6 +10,12 @@ export interface AppConfig {
   readonly env: string;
   readonly debug: boolean;
   readonly key: string | undefined;
+  /** `APP_NAME`. The session cookie is `{slug(name)}_session`. */
+  readonly name?: string;
+  /** `APP_CIPHER`. A missing or unknown cipher stays `aes-256-cbc`. */
+  readonly cipher?: string;
+  readonly previousKeys?: readonly string[];
+  readonly session?: Partial<SessionConfig>;
   readonly url: string;
   readonly database: DatabaseEnv;
   readonly host: string;
@@ -89,10 +96,15 @@ function configFrom(env: Record<string, string | undefined>): AppConfig {
   const database = Object.fromEntries(Object.entries(env).filter(
     (entry): entry is [string, string] => (entry[0].startsWith("DB_") || entry[0] === "DATABASE_URL") && entry[1] !== undefined,
   ));
+  const name = env.APP_NAME;
   return {
     env: env.APP_ENV ?? "production",
     debug: debug === "true",
     key: env.APP_KEY,
+    name,
+    cipher: env.APP_CIPHER,
+    previousKeys: (env.APP_PREVIOUS_KEYS ?? "").split(",").map((key) => key.trim()).filter((key) => key !== ""),
+    session: sessionFromEnv(env, name ?? "Laravel"),
     url: env.APP_URL ?? "http://localhost",
     database,
     host: env.HOST || "0.0.0.0",

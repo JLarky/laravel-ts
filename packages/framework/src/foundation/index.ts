@@ -2,7 +2,9 @@ import process from "node:process";
 import { configFromEnv, db, detectDriver, runMigrations, setRequestContextResolver, withWorkerConnection } from "../db/index.ts";
 import { DatabaseManager } from "../db/manager.ts";
 import { httpHandler } from "../http/middleware.ts";
+import { compileMiddleware, type Middleware } from "../http/pipeline.ts";
 import { Router } from "../http/router.ts";
+import { registerSessions } from "../session/drivers.ts";
 import { onWorkers } from "../runtime/host.ts";
 import { registerCache } from "../cache/manager.ts";
 import { createDispatcher, Dispatcher } from "../events/index.ts";
@@ -24,7 +26,7 @@ setRequestContextResolver(() => Context.current()?.request());
 type RouteFile = (router: Router) => void;
 
 export class Routing {
-  readonly #files: { register: RouteFile; api: boolean }[] = [];
+  readonly #files: { register: RouteFile; api: boolean; group?: "web"; middleware?: readonly Middleware[] }[] = [];
   #prefix = "/api";
 
   api(register: RouteFile): this {
@@ -37,15 +39,26 @@ export class Routing {
     return this;
   }
 
+  /** Group-less routes. They do not start a session. */
   routes(register: RouteFile): this {
     this.#files.push({ register, api: false });
     return this;
   }
 
+  /**
+   * Routes that opt into the `web` group (`EncryptCookies`, `StartSession`, `PreventRequestForgery`).
+   * `middleware` replaces that group for this file, so a test can except a path without changing
+   * the process-wide group.
+   */
+  web(register: RouteFile, middleware?: readonly Middleware[]): this {
+    this.#files.push({ register, api: false, group: "web", middleware });
+    return this;
+  }
+
   build(): Router {
     const router = new Router();
-    for (const { register, api } of this.#files) {
-      register(new Router(api ? this.#prefix : "", api, router));
+    for (const file of this.#files) {
+      file.register(new Router(file.api ? this.#prefix : "", file.api, router, file.group, file.middleware));
     }
     return router;
   }
@@ -55,6 +68,9 @@ class ApplicationBuilder {
   #migrations: Migrations | undefined;
   #routeFiles: ((routing: Routing) => void)[] = [];
   readonly #eventHooks: ((events: Dispatcher, config: AppConfig) => void)[] = [];
+  readonly #serviceHooks: ((services: App["services"], config: AppConfig) => void)[] = [];
+  readonly #outer: Middleware[] = [];
+  #configure?: (config: AppConfig) => AppConfig;
 
   withMigrations(migrations: Migrations): this {
     this.#migrations = migrations;
@@ -72,17 +88,41 @@ class ApplicationBuilder {
     return this;
   }
 
+  /** Replace fields of the loaded config before the application is built. */
+  withConfig(configure: (config: AppConfig) => AppConfig): this {
+    this.#configure = configure;
+    return this;
+  }
+
+  /**
+   * `with_services`, before the session driver is registered. Use it to `instance` a `Drivers`
+   * and `extend` a store.
+   */
+  withServices(register: (services: App["services"], config: AppConfig) => void): this {
+    this.#serviceHooks.push(register);
+    return this;
+  }
+
+  /** Middleware outside the router, so a cookie it adds is not encrypted by the `web` group. */
+  withMiddleware(middleware: Middleware): this {
+    this.#outer.push(middleware);
+    return this;
+  }
+
   create(bindings?: object): Application {
-    const config = loadConfig(bindings);
+    const loaded = loadConfig(bindings);
+    const config = this.#configure?.(loaded) ?? loaded;
     const routing = new Routing();
     for (const register of this.#routeFiles) register(routing);
-    return new Application(config, routing.build(), this.#migrations, this.#eventHooks);
+    return new Application(config, routing.build(), this.#migrations, this.#eventHooks, this.#serviceHooks, this.#outer);
   }
 }
 
 export class Application {
   readonly config: AppConfig;
   readonly handle: (request: Request) => Promise<Response>;
+  /** Errors reported without failing the response, such as an oversized session cookie. */
+  readonly reports: string[] = [];
   readonly #migrations: Migrations | undefined;
   #databaseConfigured = false;
 
@@ -95,6 +135,8 @@ export class Application {
     router: Router,
     migrations?: Migrations,
     eventHooks: readonly ((events: Dispatcher, config: AppConfig) => void)[] = [],
+    serviceHooks: readonly ((services: App["services"], config: AppConfig) => void)[] = [],
+    outer: readonly Middleware[] = [],
   ) {
     this.config = config;
     this.#migrations = migrations;
@@ -104,10 +146,12 @@ export class Application {
     //
     // `Application` builds what every request's context is made of (`context/mod.rs::App`): the
     // config, the container, and the one `Boot` that registers the services a request resolves.
-    const app = new App(config);
+    const app = new App(config, this.reports);
     const dispatcher = createDispatcher();
     for (const hook of eventHooks) hook(dispatcher, config);
     app.services.instance(Dispatcher, dispatcher);
+    for (const hook of serviceHooks) hook(app.services, config);
+    registerSessions(app.services, config);
     app.services.singleton(DatabaseManager, () => new DatabaseManager([db], db.name));
     // `foundation/mod.rs:1235` inserts the cache manager; `boot.rs:60` checks its default store
     // after the database manager exists, so a database store can resolve it.
@@ -116,8 +160,9 @@ export class Application {
       async () => void await app.services.resolve(DatabaseManager),
       () => cache.checkDefaultStore(),
     ]));
+    const dispatch = httpHandler((state) => router.dispatch(state));
     this.handle = kernelHandler(
-      httpHandler((state) => router.dispatch(state)),
+      outer.length === 0 ? dispatch : compileMiddleware(outer, dispatch),
       { env: config.env, debug: config.debug, appUrl: config.url, app },
     );
   }

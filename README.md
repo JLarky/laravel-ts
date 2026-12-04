@@ -56,6 +56,10 @@ npm run dev:worker
 
 The `serve` / `migrate` CLI and the `WEB_CONCURRENCY` supervisor are not part of the Worker. Run those on Node, Bun, or Deno. Logs from the Worker go to the console, not to `storage/logs`.
 
+## Sessions
+
+`Routing.web` opts routes into cookies, sessions, and CSRF. `routes()` and `api()` stay group-less, so the chirper API and the benchmark do not start a session. The cookie jar matches Laravel's encrypted cookie (HMAC-SHA1 name prefix, then the app encrypter). Session drivers are `cookie` (the default), `file`, `database` (MySQL `sessions`), and `memory`. The Redis driver (`laravel-rust-http` `session/redis.rs`) is not ported. Auth, read replicas, and Postgres session tests are not in this slice.
+
 ## Parity highlights
 
 - The JSON is byte-identical to Laravel Rust's, including paginator links and meta, timestamp format and eager-loaded author nesting.

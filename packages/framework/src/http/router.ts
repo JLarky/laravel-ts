@@ -1,5 +1,6 @@
 import { Context } from "../foundation/context.ts";
 import { currentRequestSpan } from "../foundation/telemetry.ts";
+import { webBag } from "../session/bag.ts";
 import { PathTrie } from "./matchit.ts";
 import { apiMiddleware, webMiddleware } from "./middleware/groups.ts";
 import { contentLengthOverLimit, LimitBody, LimitUploads, Timeout, DEFAULT_TIMEOUT_MS } from "./middleware/limits.ts";
@@ -32,6 +33,8 @@ interface Route {
   bindings: Map<string, RouteModel>;
   /** Route middleware only. The group is prepended when the chain is compiled. */
   routeMiddleware: Middleware[];
+  /** Set when this route's file replaced the group. Otherwise the process-wide group is used. */
+  groupMiddleware?: readonly Middleware[];
   bodyLimit: number | null | undefined;
   uploadLimit: number | null | undefined;
   timeoutMs: number | null | undefined;
@@ -78,12 +81,14 @@ export class Router {
   readonly #prefix: string;
   readonly #api: boolean;
   readonly #group: GroupName;
+  readonly #groupMiddleware?: readonly Middleware[];
 
-  constructor(prefix = "", api = false, parent?: Router, group?: GroupName) {
+  constructor(prefix = "", api = false, parent?: Router, group?: GroupName, groupMiddleware?: readonly Middleware[]) {
     this.#table = parent ? parent.#table : new PathTrie<Route>();
     this.#prefix = prefix;
     this.#api = api;
     this.#group = group === undefined ? (api ? "api" : undefined) : group;
+    this.#groupMiddleware = groupMiddleware;
   }
 
   get<Params extends object = Record<string, string>>(path: string, handler: Handler<Params>): RouteRegistration<Params> {
@@ -131,6 +136,7 @@ export class Router {
       handler: handler as Handler<Record<string, unknown>>,
       bindings: new Map(),
       routeMiddleware: [],
+      groupMiddleware: this.#groupMiddleware,
       bodyLimit: undefined,
       uploadLimit: undefined,
       timeoutMs: undefined,
@@ -243,9 +249,22 @@ function groupEntries(group: GroupName): readonly Middleware[] {
 
 /** Group middleware wraps route middleware, which wraps the handler. Compiled once per route. */
 function compileRoute(route: Route): void {
-  const chain = [...groupEntries(route.group), ...route.routeMiddleware];
+  const group = route.groupMiddleware ?? groupEntries(route.group);
+  const chain = [...group, ...route.routeMiddleware];
   const tail: Next = (state) => invoke(route, state);
-  route.compiled = chain.length === 0 ? tail : compileMiddleware(chain, tail, route.api);
+  const run = chain.length === 0 ? tail : compileMiddleware(chain, tail, route.api);
+  if (route.group !== "web") {
+    route.compiled = run;
+    return;
+  }
+  const bodyLimit = route.bodyLimit;
+  const uploadLimit = route.uploadLimit;
+  route.compiled = (state) => {
+    const bag = webBag(state);
+    bag.bodyLimit = bodyLimit;
+    bag.uploadLimit = uploadLimit;
+    return run(state);
+  };
 }
 
 async function invoke(route: Route, state: RequestState): Promise<Response> {

@@ -33,8 +33,11 @@ import {
 } from "../db/scope.ts";
 import type { Executor } from "../db/driver.ts";
 import type { RequestState } from "../http/state.ts";
+import { tryEncrypter, type Encrypter } from "../crypt/encrypter.ts";
 import type { AppConfig } from "./config.ts";
 import { Services, type ServiceKey } from "./container.ts";
+
+export type { Encrypter };
 
 /** The extension key of the testing layer's `RecordReports`, which the benchmark never sets. */
 export const RECORD_REPORTS = Symbol("RecordReports");
@@ -66,12 +69,6 @@ export class KeyError extends Error {
     super(`the application key is ${reason}`);
     this.reason = reason;
   }
-}
-
-/** `crypt::Encrypter`: the cipher and the current key followed by the previous ones. Shape only: no cipher runs. */
-export interface Encrypter {
-  readonly cipher: string;
-  readonly keys: readonly string[];
 }
 
 /** `foundation/shutdown.rs::Shutdown`: the application's stage, which a cut-off request watches. */
@@ -107,15 +104,24 @@ export class App {
   readonly encrypter: Encrypter | KeyError;
   readonly services: Services;
   readonly shutdown = new Shutdown();
+  /** Messages `report` recorded, including a cookie the browser would ignore. */
+  readonly reports: string[];
   /** `App::parts`: what the framework builds for the application, one value per type. */
   readonly parts = new Map<ServiceKey<Part>, Part>();
 
-  constructor(config: AppConfig) {
+  constructor(config: AppConfig, reports: string[] = []) {
     this.config = config;
-    this.encrypter = config.key === undefined || config.key === ""
-      ? new KeyError("missing")
-      : { cipher: "aes-256-cbc", keys: [config.key] };
+    this.reports = reports;
+    const parsed = config.key === undefined || config.key === ""
+      ? undefined
+      : tryEncrypter({ key: config.key, cipher: config.cipher, previousKeys: config.previousKeys });
+    this.encrypter = parsed ?? new KeyError(config.key === undefined || config.key === "" ? "missing" : "invalid");
     this.services = new Services();
+  }
+
+  /** Record an error the request still finishes after, such as an oversized session cookie. */
+  report(error: unknown): void {
+    this.reports.push(error instanceof Error ? error.message : String(error));
   }
 
   /** `App::part` (`mod.rs:540`): the framework's value of type `T`, which must have been built. */
