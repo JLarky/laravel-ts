@@ -5,6 +5,7 @@ import { httpHandler } from "../http/middleware.ts";
 import { Router } from "../http/router.ts";
 import { onWorkers } from "../runtime/host.ts";
 import { registerCache } from "../cache/manager.ts";
+import { Client } from "../client/client.ts";
 import { createDispatcher, Dispatcher } from "../events/index.ts";
 import { Boot } from "./boot.ts";
 import { envFromBindings, loadConfig, type AppConfig, type DatabaseEnv } from "./config.ts";
@@ -105,6 +106,7 @@ export class Application {
     // `Application` builds what every request's context is made of (`context/mod.rs::App`): the
     // config, the container, and the one `Boot` that registers the services a request resolves.
     const app = new App(config);
+    app.services.instance(Client, new Client(app));
     const dispatcher = createDispatcher();
     for (const hook of eventHooks) hook(dispatcher, config);
     app.services.instance(Dispatcher, dispatcher);

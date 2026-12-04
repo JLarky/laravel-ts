@@ -9,7 +9,7 @@ The benchmark lives in a separate repo, which includes this one as a submodule: 
 | Path | What |
 |---|---|
 | `app/` | The chirper app. It mirrors `laravel-rust/src` file by file and is the API contract. |
-| `packages/framework/` | `@laravel-ts/framework`: `/http` (router, route-model binding, middleware, JSON and HTML error pages), `/foundation` (Application builder, env config, `serve` / `migrate` CLI) `/db` (MySQL pool, query builder, Model, `belongsTo` eager loading, paginator, schema and migrations) and `/validation` (rules, `input()` validated types, request integration and the 422 response). |
+| `packages/framework/` | `@laravel-ts/framework`: `/http` (router, route-model binding, middleware, JSON and HTML error pages), `/foundation` (Application builder, env config, `serve` / `migrate` CLI), `/client` (outgoing HTTP: `fetch`, fakes, retries, uploads), `/db` (MySQL pool, query builder, Model, `belongsTo` eager loading, paginator, schema and migrations), `/validation` (rules, `input()` validated types, request integration and the 422 response), plus `/cache` and `/events`. |
 | `packages/framework/HTTP_PARITY.md`, `DB_PARITY.md`, `VALIDATION_PARITY.md` | What was ported from Laravel Rust, what was skipped, and why. |
 | `conformance/` | 26 golden HTTP fixtures captured from the real Laravel Rust app, and a byte-level diff runner. |
 | `PLAN.md` | The original plan and the contract the agent workers followed. |
@@ -55,6 +55,12 @@ npm run dev:worker
 ```
 
 The `serve` / `migrate` CLI and the `WEB_CONCURRENCY` supervisor are not part of the Worker. Run those on Node, Bun, or Deno. Logs from the Worker go to the console, not to `storage/logs`.
+
+## HTTP client (`@laravel-ts/framework/client`)
+
+Outgoing requests use the runtime `fetch` API (Node, Bun, Deno, Workers). The module helpers (`get`, `post`, …) use the application `Client` registered in `Application` (like Laravel Rust’s `providers.rs`). Pending requests support base URLs, query/form/JSON/multipart bodies, attachments, timeouts, retries with backoff and `retry_when`, `ensureSuccessful`, fakes (`fake`, sequences, `assert_sent`), and a buffered `stream()` helper.
+
+Not ported from `laravel-rust-client`: reqwest transport hooks beyond redirect policy (`configureTransport` accepts a small `TransportBuilder`), per-chunk network streaming timeouts (buffered `fetch` reads the full body), connection-pool identity tests, SSE `events()`, `fake_image` PNG helpers, and OpenTelemetry client spans.
 
 ## Parity highlights
 

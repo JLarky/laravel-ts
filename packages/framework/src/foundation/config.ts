@@ -13,6 +13,8 @@ export interface AppConfig {
   readonly database: DatabaseEnv;
   readonly host: string;
   readonly port: number;
+  /** Application base path for relative `body_file` / `attach` paths (`config.app.base_path`). */
+  readonly basePath?: string;
 }
 
 /** Hyperdrive's binding: the fields Cloudflare's mysql2 example passes to `createConnection`. */
