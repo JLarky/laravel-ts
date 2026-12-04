@@ -6,6 +6,9 @@ import { hashingFromEnv } from "../hash/index.ts";
 import { featuresFromEnv, type FeatureConfig } from "../feature/config.ts";
 import { sessionFromEnv, type SessionConfig } from "../session/config.ts";
 import type { FilesystemsConfig } from "../storage/config.ts";
+import { smsFromEnv, type SmsConfig } from "../sms/config.ts";
+import { slackFromEnv, type SlackConfig } from "../slack/config.ts";
+import { queueFromEnv, type QueueConfig } from "../queue/config.ts";
 
 export type DatabaseEnv = Readonly<Record<string, string>>;
 
@@ -36,6 +39,12 @@ export interface AppConfig {
   readonly signedUrlIgnore?: readonly string[];
   /** `FEATURE_STORE` / `DB_FEATURE_*` (`config/features.rs`). */
   readonly features?: FeatureConfig;
+  /** `config/sms.rs`. */
+  readonly sms?: SmsConfig;
+  /** `config/slack.rs`. */
+  readonly slack?: SlackConfig;
+  /** `config/queue.rs` (for SMS queue validation and optional queue registration). */
+  readonly queue?: QueueConfig;
 }
 
 /** Hyperdrive's binding: the fields Cloudflare's mysql2 example passes to `createConnection`. */
@@ -122,6 +131,9 @@ function configFrom(env: Record<string, string | undefined>): AppConfig {
     previousKeys: (env.APP_PREVIOUS_KEYS ?? "").split(",").map((key) => key.trim()).filter((key) => key !== ""),
     session: sessionFromEnv(env, name ?? "Laravel"),
     features: featuresFromEnv(env),
+    sms: smsFromEnv(env),
+    slack: slackFromEnv(env),
+    queue: queueFromEnv(env),
     url: env.APP_URL ?? "http://localhost",
     hashing: hashingFromEnv(env.BCRYPT_ROUNDS),
     database,

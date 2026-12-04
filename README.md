@@ -70,6 +70,14 @@ Ported from `laravel-rust-http` `src/auth` and `laravel-rust` `src/auth`: sessio
 
 Not ported: `tests/tracing_policy.rs` (OpenTelemetry export policy, not authorization), Inertia's shared user, the broadcasting auth endpoint, mail views (`VerificationEmail`, `ResetPasswordEmail` — pass a `deliver` callback instead), the `#[Authenticatable]` / `#[policy]` / `#[auth::page]` macros (a `UserType`, `ability()`, and `AuthRegistry.page` take their place), and `current_password` as a validation rule (call `Auth.checkPassword`). The Redis session driver was already out.
 
+## SMS (`@laravel-ts/framework/sms`)
+
+Ports Laravel Rust text messaging (`laravel-rust-notifications-0.1.4/src/sms/*`): `PhoneNumber`, `Message`, `to().send()` / `queue()`, the Telnyx sender over `@laravel-ts/framework/client` (fakes included), the `log` sender, queued `laravel.sms.deliver.v1` jobs with encrypted payloads, and `sms.fake()` for tests. Config follows `config/sms.rs` (`SMS_SENDER`, `SMS_FROM`, `TELNYX_KEY`, queue env vars). Not ported: notification channel wiring (`notification.rs`).
+
+## Slack (`@laravel-ts/framework/slack`)
+
+Ports Slack messaging helpers (`laravel-rust-notifications-0.1.4/src/slack/*`): Block Kit builders, markdown escaping helpers, `Route` + `send()` (bot token and incoming webhooks), pre-send limit checks, `interactions` request handling with HMAC verification (`crypto.subtle` / `hmacVerify`), OAuth `authorizeUrl` / `install`, and `slackAction()` registration in place of `#[slack::action]`. Register `interactions` on an API route and set `SLACK_SIGNING_SECRET` like Rust. Not ported: the `slack_markdown!` proc-macro formatting specs (a tagged `markdown` template covers the common case), notification Slack channel (`notification/slack.rs`), and `#[slack::action]` macro job options beyond `registerAction`.
+
 ## Queue
 
 `@laravel-ts/framework/queue` ports the Laravel Rust queue core: jobs (`job(Class, spec)` in place of `#[derive(Job)]`), the version-1 payload, dispatch and `after_commit`, the sync and database drivers, the jobs / failed_jobs / batch migrations, the worker (tries, backoff, timeouts, `max_errors`, failed jobs), middleware, callbacks, chains, batches, debounce, events, the fake, and the `queue:*` commands. The commands load lazily from `Application.runCli`, so they stay out of the Worker bundle.

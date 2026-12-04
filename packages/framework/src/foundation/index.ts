@@ -24,6 +24,9 @@ import type { ServiceKey } from "./container.ts";
 import { kernelHandler } from "./kernel.ts";
 import { initLogging } from "./logging.ts";
 import { HttpError, renderError } from "../http/response.ts";
+import { validateSms } from "../sms/index.ts";
+import { smsFromEnv } from "../sms/config.ts";
+import { slackFromEnv } from "../slack/config.ts";
 
 export type { AppConfig, DatabaseEnv } from "./config.ts";
 
@@ -172,6 +175,8 @@ class ApplicationBuilder {
     const withEnvs = applyBuilderEnvs(loaded, this.#envs);
     const config = this.#configure?.(withEnvs) ?? withEnvs;
     assertHashing(config.hashing?.rounds ?? 12, config.hashing?.envError);
+    const smsError = validateSms(config, config.queue);
+    if (smsError !== undefined) throw new Error(smsError);
     const routing = new Routing();
     for (const register of this.#routeFiles) register(routing);
     return new Application(
@@ -201,7 +206,40 @@ function applyBuilderEnvs(config: AppConfig, envs: Record<string, string>): AppC
       DB_FEATURE_CONNECTION: envs.DB_FEATURE_CONNECTION ?? current?.connection,
     });
   }
+  const smsEnv = ["SMS_SENDER", "SMS_FROM", "SMS_QUEUE", "SMS_QUEUE_CONNECTION", "TELNYX_KEY", "TELNYX_API_KEY", "TELNYX_MESSAGING_PROFILE_ID"];
+  if (smsEnv.some((name) => envs[name] !== undefined)) {
+    (next as { sms: AppConfig["sms"] }).sms = smsFromEnv({ ...smsEnvRecord(config), ...envs });
+  }
+  const slackEnv = ["SLACK_BOT_TOKEN", "SLACK_BOT_USER_OAUTH_TOKEN", "SLACK_SIGNING_SECRET", "SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET"];
+  if (slackEnv.some((name) => envs[name] !== undefined)) {
+    (next as { slack: AppConfig["slack"] }).slack = slackFromEnv({ ...slackEnvRecord(config), ...envs });
+  }
   return next;
+}
+
+function smsEnvRecord(config: AppConfig): Record<string, string | undefined> {
+  const sms = config.sms;
+  if (sms === undefined) return {};
+  const telnyx = sms.senders.telnyx;
+  return {
+    SMS_SENDER: sms.default,
+    SMS_FROM: sms.from,
+    SMS_QUEUE: sms.queue,
+    SMS_QUEUE_CONNECTION: sms.queueConnection,
+    TELNYX_KEY: telnyx?.kind === "telnyx" ? telnyx.key : undefined,
+    TELNYX_MESSAGING_PROFILE_ID: telnyx?.kind === "telnyx" ? telnyx.messagingProfileId : undefined,
+  };
+}
+
+function slackEnvRecord(config: AppConfig): Record<string, string | undefined> {
+  const slack = config.slack;
+  if (slack === undefined) return {};
+  return {
+    SLACK_BOT_TOKEN: slack.botToken,
+    SLACK_SIGNING_SECRET: slack.signingSecret,
+    SLACK_CLIENT_ID: slack.clientId,
+    SLACK_CLIENT_SECRET: slack.clientSecret,
+  };
 }
 
 export class Application {
