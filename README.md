@@ -45,7 +45,7 @@ For local `wrangler dev`, the binding's `localConnectionString` is `mysql://chir
 mysql -h 127.0.0.1 -P 33062 -u root -e "CREATE DATABASE IF NOT EXISTS chirper_ts_workers; CREATE USER IF NOT EXISTS 'chirper'@'%' IDENTIFIED BY 'chirper'; GRANT ALL ON chirper_ts_workers.* TO 'chirper'@'%';"
 ```
 
-The Workers session also sets `allowPublicKeyRetrieval`, because this server's password login is `caching_sha2_password` and the local socket is not TLS. `mysql2` will not fetch the server public key on a cleartext connection without that option.
+For local dev, `.dev.vars` sets `DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true`, because this server's password login is `caching_sha2_password` and the local socket is not TLS; `mysql2` will not fetch the server public key on a cleartext connection without it. `wrangler deploy` does not read `.dev.vars`, so deployed Workers keep it off.
 
 Create and migrate that database with the Node CLI before starting the Worker:
 

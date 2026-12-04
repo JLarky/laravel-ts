@@ -50,6 +50,11 @@ export interface ConnectionConfig {
   maxConnections: number;
   /** The SQL dialect (`config::database::Source::is_mariadb`): MariaDB when the URL names it. */
   dialect?: "mysql" | "mariadb";
+  /**
+   * `DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true`: let mysql2 fetch the server's RSA key for
+   * caching_sha2_password over a cleartext socket. Only for local `wrangler dev` (set in `.dev.vars`).
+   */
+  allowPublicKeyRetrieval?: boolean;
 }
 
 export type { Timestamp };

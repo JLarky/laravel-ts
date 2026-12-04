@@ -57,9 +57,9 @@ function sessionOptions(config: ConnectionConfig): ConnectionOptions {
     disableEval: true,
     // A keep-alive timer would outlive the request and touch the socket from another turn.
     enableKeepAlive: false,
-    // Local MySQL 8.4 speaks caching_sha2_password and the Hyperdrive local socket is not TLS.
-    // mysql2 refuses to fetch the server's public key on a cleartext connection unless this is set.
-    allowPublicKeyRetrieval: true,
+    // Local MySQL 8.4 speaks caching_sha2_password and the Hyperdrive local socket is not TLS, so
+    // mysql2 needs this to fetch the server's public key. Opt-in (`.dev.vars`), never on by default.
+    allowPublicKeyRetrieval: config.allowPublicKeyRetrieval ?? false,
   };
 }
 

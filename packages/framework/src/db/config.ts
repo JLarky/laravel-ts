@@ -37,7 +37,8 @@ export function configFromEnv(env: Env = processEnv()): ConnectionConfig {
   } else {
     base = parseUrl(DEFAULT_URL);
   }
-  return { ...base, maxConnections };
+  const allowPublicKeyRetrieval = env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL === "true";
+  return { ...base, maxConnections, ...(allowPublicKeyRetrieval ? { allowPublicKeyRetrieval } : {}) };
 }
 
 export function parseUrl(dsn: string): Omit<ConnectionConfig, "maxConnections"> {
