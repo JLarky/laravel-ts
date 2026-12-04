@@ -24,6 +24,8 @@ import type { ServiceKey } from "./container.ts";
 import { kernelHandler } from "./kernel.ts";
 import { initLogging } from "./logging.ts";
 import { HttpError, renderError } from "../http/response.ts";
+import { mailFromEnv } from "../mail/config.ts";
+import { bootMail, prepareMail } from "../mail/manager.ts";
 
 export type { AppConfig, DatabaseEnv } from "./config.ts";
 
@@ -193,6 +195,22 @@ function applyBuilderEnvs(config: AppConfig, envs: Record<string, string>): AppC
   if (envs.APP_DEBUG === "true") (next as { debug: boolean }).debug = true;
   if (envs.APP_DEBUG === "false") (next as { debug: boolean }).debug = false;
   if (envs.APP_ENV) (next as { env: string }).env = envs.APP_ENV;
+  if (envs.APP_URL) (next as { url: string }).url = envs.APP_URL;
+  if (envs.APP_NAME) (next as { name: string }).name = envs.APP_NAME;
+  if (envs.APP_KEY) (next as { key: string }).key = envs.APP_KEY;
+  if (envs.APP_BASE_PATH) (next as { basePath: string }).basePath = envs.APP_BASE_PATH;
+  if (envs.MAIL_MAILER || envs.MAIL_FROM_ADDRESS || envs.MAIL_FROM_NAME || envs.MAIL_QUEUE_CONNECTION || envs.MAIL_QUEUE || envs.MAIL_LOGO_URL || envs.RESEND_API_KEY) {
+    (next as { mail: AppConfig["mail"] }).mail = mailFromEnv({
+      ...envs,
+      APP_NAME: envs.APP_NAME ?? config.name,
+      MAIL_MAILER: envs.MAIL_MAILER ?? config.mail?.default,
+      MAIL_FROM_ADDRESS: envs.MAIL_FROM_ADDRESS ?? config.mail?.from.email,
+      MAIL_FROM_NAME: envs.MAIL_FROM_NAME ?? config.mail?.from.name,
+      MAIL_QUEUE_CONNECTION: envs.MAIL_QUEUE_CONNECTION ?? config.mail?.queueConnection,
+      MAIL_QUEUE: envs.MAIL_QUEUE ?? config.mail?.queue,
+      MAIL_LOGO_URL: envs.MAIL_LOGO_URL ?? config.mail?.logo,
+    });
+  }
   if (envs.FEATURE_STORE || envs.DB_FEATURE_TABLE || envs.DB_FEATURE_CONNECTION) {
     const current = config.features;
     (next as { features: ReturnType<typeof featuresFromEnv> }).features = featuresFromEnv({
@@ -244,7 +262,9 @@ export class Application {
     app.services.instance(Drivers, new Drivers());
     app.parts.set(Fakes, new Fakes());
     app.parts.set(FeatureRegistry, new FeatureRegistry(flags ?? [...registrations()]));
+    prepareMail(app.services);
     for (const hook of serviceHooks) hook(app.services, config);
+    bootMail(app);
     registerSessions(app.services, config);
     app.services.singleton(DatabaseManager, () => new DatabaseManager([db], db.name));
     // `foundation/mod.rs:1235` inserts the cache manager; `boot.rs:60` checks its default store

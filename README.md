@@ -94,6 +94,16 @@ Ports `laravel-rust-http` `storage.rs` and `src/storage/*` for local disks, read
 
 Not ported: S3 (`s3.rs`) and Laravel Cloud (`laravel_cloud.rs`). Configuring an S3 disk fails with `unsupported storage operation: enable the \`s3\` feature to use S3 disks`, matching Rust without the `s3` feature. Shared bucket protocol helpers in `bucket.rs` are omitted with those drivers.
 
+## Mail (`@laravel-ts/framework/mail`) and views (`@laravel-ts/framework/view`)
+
+Ports Laravel Rust's mail subsystem: `Mailable` / `Message` / `Email` / `Address`, `Mail.to().send()`, `.queue()`, and `.sendBackground()`, the log, array (fake), Resend, SES, and failover transports, and a startup check for a missing default mailer, an unregistered driver, a failover cycle, and a missing mail queue connection. Resend goes through the HTTP client, so `client.fake()` applies. SES sends raw MIME to SESv2 with SigV4 (`crypto.subtle`). Queued mail is the job `laravel.mail.deliver.v1` (three tries, 10s then 60s); a permanent rejection is not retried. The displayed name is the mailable, such as `laravel::mail::Message`.
+
+Views are the slice mail needs. `view("mail.shipped", data)` reads `resources/views/mail/shipped.html`. `laravel::mail.message` and the shipped components render from the package, and `resources/views/vendor/laravel/...` overrides them. The engine is a Jinja subset (`extends`, `block`, `import`, `macro`, `call`, `if`, `for`) with no `eval`, so a Worker can still render the shipped templates. An application view on Workers fails with a clear error: workerd has no filesystem to open it.
+
+HTML becomes the text body the way `mail/text.rs` does. Attachments share a 25 MiB limit. URL errors name the file and omit credentials and the query string.
+
+Not ported: SMS, Slack, notifications, the `#[derive(Mailable)]` macro (a class implements `build()`), Markdown mail beyond the shipped components, and the `ses` feature flag (SES is always built). `Authenticated` users and `HasMany` recipients are not converted automatically. Multipart uploads are not parsed into `UploadedFile` on the request; `Attachment.fromUpload` still sniffs bytes when you already have an upload.
+
 ## Parity highlights
 
 - The JSON is byte-identical to Laravel Rust's, including paginator links and meta, timestamp format and eager-loaded author nesting.

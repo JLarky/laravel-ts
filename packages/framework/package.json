@@ -19,7 +19,9 @@
     "./hash": "./src/hash/index.ts",
     "./auth": "./src/auth/index.ts",
     "./storage": "./src/storage/index.ts",
-    "./feature": "./src/feature/index.ts"
+    "./feature": "./src/feature/index.ts",
+    "./mail": "./src/mail/index.ts",
+    "./view": "./src/view/index.ts"
   },
   "dependencies": {
     "bcryptjs": "2.4.3",

@@ -4,6 +4,8 @@ import { parseEnv } from "node:util";
 import { onWorkers } from "../runtime/host.ts";
 import { hashingFromEnv } from "../hash/index.ts";
 import { featuresFromEnv, type FeatureConfig } from "../feature/config.ts";
+import { mailFromEnv, type MailConfig, type MailEnv } from "../mail/config.ts";
+import { queueFromEnv, type QueueConfig } from "../queue/config.ts";
 import { sessionFromEnv, type SessionConfig } from "../session/config.ts";
 import type { FilesystemsConfig } from "../storage/config.ts";
 
@@ -36,6 +38,10 @@ export interface AppConfig {
   readonly signedUrlIgnore?: readonly string[];
   /** `FEATURE_STORE` / `DB_FEATURE_*` (`config/features.rs`). */
   readonly features?: FeatureConfig;
+  /** `config.mail` (`config/mail.rs`). Missing means the env defaults, whose mailer is `log`. */
+  mail?: MailConfig;
+  /** `config.queue` (`config/queue.rs`). Mail checks `MAIL_QUEUE_CONNECTION` against it at startup. */
+  queue?: QueueConfig;
 }
 
 /** Hyperdrive's binding: the fields Cloudflare's mysql2 example passes to `createConnection`. */
@@ -127,5 +133,8 @@ function configFrom(env: Record<string, string | undefined>): AppConfig {
     database,
     host: env.HOST || "0.0.0.0",
     port: Number(port),
+    basePath: env.APP_BASE_PATH,
+    mail: mailFromEnv(env as MailEnv),
+    queue: queueFromEnv(env),
   };
 }
