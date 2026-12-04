@@ -15,7 +15,7 @@ import { Schema } from "./schema.ts";
  * reused from another request, so the pool in {@link Parking} is not used on Workers: Hyperdrive
  * pools, and this scope holds one connection until the request's response is ready.
  */
-const workerConnection = new AsyncLocalStorage<HeldConnection>();
+const workerConnection = new AsyncLocalStorage<{ held?: Promise<HeldConnection> }>();
 
 export type DriverName = "mysql2" | "bun";
 
@@ -114,7 +114,7 @@ export class Database {
    * `lease` (`connection.rs:186`) locks the pools again and checks out of the writer.
    */
   lease(read: boolean, state: RoutingState | undefined): Promise<ConnectionLease> {
-    if (onWorkers()) return Promise.resolve(workerLease());
+    if (onWorkers()) return workerLease();
     const pools = this.#poolGroup();
     if (read && pools.reader !== undefined && !(state?.usesWriter(pools.sticky) ?? true)) {
       return pools.reader;
@@ -185,20 +185,25 @@ export class Transaction {
 
 export const db = new Database();
 
-/** Run `fn` on a connection opened for this Worker request and closed when `fn` settles. */
+/**
+ * Run `fn` with a Worker request scope. The connection is opened on the first query only, so
+ * requests that never touch the database (`/up`, 404s) don't pay a Hyperdrive round trip, and it
+ * is closed when `fn` settles.
+ */
 export async function withWorkerConnection<T>(fn: () => Promise<T>): Promise<T> {
-  const driver = await db.driver();
-  const held = await driver.checkout();
+  const slot: { held?: Promise<HeldConnection> } = {};
   try {
-    return await workerConnection.run(held, fn);
+    return await workerConnection.run(slot, fn);
   } finally {
-    await Promise.resolve(held.release());
+    const held = await slot.held?.catch(() => undefined);
+    if (held) await Promise.resolve(held.release());
   }
 }
 
-/** The request's connection, checked out by {@link withWorkerConnection}. `finish` does not release it. */
-function workerLease(): ConnectionLease {
-  const held = workerConnection.getStore();
-  if (!held) throw new Error("couldn't acquire a connection");
-  return { connection: held, finish() {} };
+/** The request's connection, opened on first use. `finish` does not release it. */
+function workerLease(): Promise<ConnectionLease> {
+  const slot = workerConnection.getStore();
+  if (!slot) return Promise.reject(new Error("couldn't acquire a connection"));
+  slot.held ??= db.driver().then((driver) => driver.checkout());
+  return slot.held.then((connection) => ({ connection, finish() {} }));
 }
