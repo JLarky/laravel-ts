@@ -60,5 +60,5 @@ The `serve` / `migrate` CLI and the `WEB_CONCURRENCY` supervisor are not part of
 
 - The JSON is byte-identical to Laravel Rust's, including paginator links and meta, timestamp format and eager-loaded author nesting.
 - Each feed page runs 3 queries (count, page, one batched `authors WHERE id IN (...)`), and each detail page 2, the same as Rust.
-- Queries use binary-protocol prepared statements: mysql2 `execute()` on Node and Deno, `Bun.SQL` on Bun.
+- Queries use binary-protocol prepared statements: mysql2 `execute()` on Node, Deno, and Workers, `Bun.SQL` on Bun.
 - Production error responses match Rust: the JSON 404/405 bodies, and Rust's HTML error pages byte for byte.
