@@ -23,7 +23,8 @@
     "./sms": "./src/sms/index.ts",
     "./slack": "./src/slack/index.ts",
     "./mail": "./src/mail/index.ts",
-    "./view": "./src/view/index.ts"
+    "./view": "./src/view/index.ts",
+    "./notification": "./src/notification/index.ts"
   },
   "dependencies": {
     "bcryptjs": "2.4.3",

@@ -111,7 +111,8 @@ export class PendingMail {
   }
 }
 
-class Rendered {
+/** A rendered email that can be sent or queued (`notification.rs` prepares mail before any send). */
+export class Rendered {
   readonly mailerName: string;
   readonly mailable: Mailable;
   readonly email: Email;
@@ -134,7 +135,11 @@ class Rendered {
     return manager.mailer(this.mailerName).deliver(this.email);
   }
 
-  async queue(placement: { connection?: string; queue?: string; delayMs?: number }): Promise<void> {
+  /**
+   * Queue this email. `displayName` is the notification when mail is only the channel
+   * (`notification.rs` `Prepared::queue`).
+   */
+  async queue(placement: { connection?: string; queue?: string; delayMs?: number }, displayName?: string): Promise<void> {
     const manager = MailManager.of();
     const routed = route(placement);
     const recording = manager.activeFake();
@@ -160,7 +165,7 @@ class Rendered {
     const pending = dispatch(new DeliverMail(this.mailerName, encrypted))
       .onConnection(routed.connection)
       .onQueue(routed.queue)
-      .displayName(mailableName(this.mailable));
+      .displayName(displayName ?? mailableName(this.mailable));
     if (placement.delayMs !== undefined && placement.delayMs > 0) pending.delay(placement.delayMs);
     await pending.send();
   }
@@ -237,6 +242,21 @@ export function renderMailable(mailable: Mailable, envelope: Envelope): Email {
   const context = Context.expect("laravel::mail::render()");
   const id = uuid7();
   return mailable.build().render(envelope, id, MailManager.of(context).from());
+}
+
+/** Render `mailable` addressed to `recipients`, without sending (`notification.rs` mail `prepare`). */
+export function renderAddressed(recipients: Recipients, mailable: Mailable): Rendered {
+  return new PendingMail().to(recipients).renderChecked(mailable);
+}
+
+/** Connection and queue a notification's mail channel would use (`mail.rs` `queue_placement`). */
+export function mailQueuePlacement(placement: { connection?: string; queue?: string }): { connection: string; queue: string } {
+  return route(placement);
+}
+
+/** Create the queue manager the way a queued email does, if nothing else has. */
+export function ensureMailQueue(): QueueManager {
+  return ensureQueue();
 }
 
 function route(placement: { connection?: string; queue?: string }): { connection: string; queue: string } {

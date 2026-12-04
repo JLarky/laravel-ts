@@ -126,6 +126,11 @@ export class PendingQueue implements PromiseLike<void> {
   }
 }
 
+/** Connection and queue a notification's SMS channel would use (`sms.rs` `queue_placement`). */
+export function smsQueuePlacement(placement: Placement): { connection: string; queue: string } {
+  return queuePlacement(placement);
+}
+
 function queuePlacement(placement: Placement): { connection: string; queue: string } {
   const context = Context.expect("laravel::sms::queue()");
   const config = context.app().config.sms!;
@@ -136,7 +141,7 @@ function queuePlacement(placement: Placement): { connection: string; queue: stri
   );
 }
 
-async function queueRendered(rendered: Rendered, placement: Placement): Promise<void> {
+export async function queueRendered(rendered: Rendered, placement: Placement, displayName?: string): Promise<void> {
   const { connection, queue } = queuePlacement(placement);
   const recording = activeFake();
   if (recording !== undefined) {
@@ -155,9 +160,10 @@ async function queueRendered(rendered: Rendered, placement: Placement): Promise<
   const job = new deliverJob.ctor();
   job.sender = rendered.sender;
   job.sms = rendered.sms.encrypt(encrypter);
-  await dispatchJob(job)
+  const pending = dispatchJob(job)
     .onConnection(connection)
     .onQueue(queue)
-    .delay(placement.delayMs ?? 0)
-    .send();
+    .delay(placement.delayMs ?? 0);
+  if (displayName !== undefined) pending.displayName(displayName);
+  await pending.send();
 }

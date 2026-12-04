@@ -6,8 +6,8 @@
  * {@link Email} to a transport. Views are the `view` export. On Workers, shipped `laravel::` mail
  * templates render; an application view file fails with a clear error (`view/loader.ts`).
  *
- * Not ported: SMS, Slack, notifications, the `Mailable` derive macro, and Markdown mail beyond the
- * shipped components. SES is always available (there is no `ses` feature flag).
+ * Not ported: the `Mailable` derive macro, and Markdown mail beyond the shipped components. SMS,
+ * Slack, and notifications are their own modules. SES is always available (there is no `ses` feature flag).
  */
 
 export { Address, intoAddress, intoAddresses, type AddressLike, type Recipients } from "./address.ts";
