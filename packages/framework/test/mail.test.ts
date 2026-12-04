@@ -562,6 +562,26 @@ test("mime messages relate inline images and leave out bcc", async () => {
   });
 });
 
+test("mime headers encode non-ASCII names and escape attachment file names", async () => {
+  const app = configure(views());
+  await app.scope(async () => {
+    const email = render(
+      Message.new()
+        .to(new Address("jurgen@acme.test").withName("Jürgen Müller"))
+        .subject("Hi")
+        .text("Plain")
+        .attach(Attachment.fromBytes("a", 'x"; filename="forged.txt'))
+        .attach(Attachment.fromBytes("b", "résumé.pdf")),
+    );
+    const mime = new TextDecoder().decode(await email.toMime());
+    assert.match(mime, /To: =\?utf-8\?B\?[A-Za-z0-9+/=]+\?= <jurgen@acme\.test>/);
+    assert.equal(mime.includes("Müller"), false);
+    assert.match(mime, /filename="x\\"; filename=\\"forged\.txt"/);
+    assert.equal(/; filename="forged\.txt"/.test(mime), false);
+    assert.match(mime, /filename\*=utf-8''r%C3%A9sum%C3%A9\.pdf/);
+  });
+});
+
 test("attachments over 25 MiB fail the send", async () => {
   const app = configure(views());
   await app.scope(async () => {

@@ -39,15 +39,35 @@ export function toMime(email: Email, loaded: { attachment: Attachment; bytes: Ui
 
 function mimeAddress(address: Address, quoteName: boolean): string {
   if (address.name === undefined || address.name === "") return `<${address.email}>`;
+  // Non-ASCII display names go out as RFC 2047 encoded words, as mail-builder writes them.
+  if (!isAscii(address.name)) return `${encodedWord(address.name)} <${address.email}>`;
   const escaped = address.name.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
   if (quoteName) return `"${escaped}" <${address.email}>`;
-  const plain = [...address.name].every((char) => /[\p{L}\p{N} !#$%&'*+\-/=?^_`{|}~]/u.test(char));
+  const plain = [...address.name].every((char) => /[A-Za-z0-9 !#$%&'*+\-/=?^_`{|}~]/.test(char));
   return plain ? `${address.name} <${address.email}>` : `"${escaped}" <${address.email}>`;
 }
 
+function isAscii(value: string): boolean {
+  return [...value].every((char) => char.charCodeAt(0) < 128);
+}
+
+function encodedWord(value: string): string {
+  return `=?utf-8?B?${bytesToBase64(encoder.encode(value))}?=`;
+}
+
+/** A `filename` parameter: a quoted string when ASCII, RFC 2231 `filename*` otherwise. */
+function filenameParameter(name: string): string {
+  if (!isAscii(name)) {
+    const encoded = [...encoder.encode(name)].map((byte) =>
+      /[A-Za-z0-9!#$&+\-.^_`|~]/.test(String.fromCharCode(byte)) ? String.fromCharCode(byte) : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`,
+    ).join("");
+    return `filename*=utf-8''${encoded}`;
+  }
+  return `filename="${name.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+}
+
 function encodeSubject(subject: string): string {
-  if ([...subject].every((char) => char.charCodeAt(0) < 128)) return subject;
-  return `=?utf-8?B?${bytesToBase64(encoder.encode(subject))}?=`;
+  return isAscii(subject) ? subject : encodedWord(subject);
 }
 
 interface Part {
@@ -102,8 +122,8 @@ function mixed(body: Part, attached: { attachment: Attachment; bytes: Uint8Array
 function binaryPart(file: { attachment: Attachment; bytes: Uint8Array }, inline: boolean): Part {
   const id = file.attachment.contentId();
   const disposition = inline
-    ? `inline; filename="${file.attachment.fileName()}"`
-    : `attachment; filename="${file.attachment.fileName()}"`;
+    ? `inline; ${filenameParameter(file.attachment.fileName())}`
+    : `attachment; ${filenameParameter(file.attachment.fileName())}`;
   const headers = [
     `Content-Type: ${file.attachment.mimeType()}`,
     "Content-Transfer-Encoding: base64",
