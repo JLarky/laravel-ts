@@ -12,9 +12,15 @@ import { registerCache } from "../cache/manager.ts";
 import { registerStorage } from "../storage/manager.ts";
 import { Client } from "../client/client.ts";
 import { createDispatcher, Dispatcher } from "../events/index.ts";
+import { featuresFromEnv } from "../feature/config.ts";
+import { Fakes } from "../feature/check.ts";
+import { duplicateFeatureNames } from "../feature/flag.ts";
+import { FeatureRegistry, registrations, type Registration } from "../feature/registry.ts";
+import { Drivers, Store, registerFeatures } from "../feature/store.ts";
 import { Boot } from "./boot.ts";
 import { envFromBindings, loadConfig, type AppConfig, type DatabaseEnv } from "./config.ts";
 import { App, Context } from "./context.ts";
+import type { ServiceKey } from "./container.ts";
 import { kernelHandler } from "./kernel.ts";
 import { initLogging } from "./logging.ts";
 import { HttpError, renderError } from "../http/response.ts";
@@ -76,6 +82,8 @@ class ApplicationBuilder {
   readonly #serviceHooks: ((services: App["services"], config: AppConfig) => void)[] = [];
   readonly #authHooks: ((auth: AuthRegistry) => void)[] = [];
   readonly #outer: Middleware[] = [];
+  readonly #envs: Record<string, string> = {};
+  #flags: readonly Registration[] | undefined;
   #configure?: (config: AppConfig) => AppConfig;
 
   withMigrations(migrations: Migrations): this {
@@ -124,9 +132,45 @@ class ApplicationBuilder {
     return this;
   }
 
+  withEnv(name: string, value: string): this {
+    this.#envs[name] = value;
+    return this;
+  }
+
+  withEnvs(envs: Record<string, string> | ReadonlyArray<readonly [string, string]>): this {
+    if (Array.isArray(envs)) {
+      for (const [name, value] of envs) this.#envs[name] = value;
+    } else {
+      Object.assign(this.#envs, envs);
+    }
+    return this;
+  }
+
+  /**
+   * `ApplicationBuilder::for_testing` (`foundation/mod.rs:420`): `FEATURE_STORE=memory`,
+   * `APP_DEBUG=true`, `APP_ENV=testing`.
+   */
+  forTesting(): this {
+    this.#envs.FEATURE_STORE ??= "memory";
+    this.#envs.APP_DEBUG ??= "true";
+    this.#envs.APP_ENV ??= "testing";
+    return this;
+  }
+
+  /** Use this inventory instead of the process-wide `flag()` registrations. */
+  withFlags(flags: readonly Registration[]): this {
+    this.#flags = flags;
+    return this;
+  }
+
+  tryCreate(bindings?: object): Application {
+    return this.create(bindings);
+  }
+
   create(bindings?: object): Application {
     const loaded = loadConfig(bindings);
-    const config = this.#configure?.(loaded) ?? loaded;
+    const withEnvs = applyBuilderEnvs(loaded, this.#envs);
+    const config = this.#configure?.(withEnvs) ?? withEnvs;
     assertHashing(config.hashing?.rounds ?? 12, config.hashing?.envError);
     const routing = new Routing();
     for (const register of this.#routeFiles) register(routing);
@@ -138,8 +182,26 @@ class ApplicationBuilder {
       this.#serviceHooks,
       this.#outer,
       this.#authHooks,
+      this.#flags,
     );
   }
+}
+
+function applyBuilderEnvs(config: AppConfig, envs: Record<string, string>): AppConfig {
+  if (Object.keys(envs).length === 0) return config;
+  const next: AppConfig = { ...config };
+  if (envs.APP_DEBUG === "true") (next as { debug: boolean }).debug = true;
+  if (envs.APP_DEBUG === "false") (next as { debug: boolean }).debug = false;
+  if (envs.APP_ENV) (next as { env: string }).env = envs.APP_ENV;
+  if (envs.FEATURE_STORE || envs.DB_FEATURE_TABLE || envs.DB_FEATURE_CONNECTION) {
+    const current = config.features;
+    (next as { features: ReturnType<typeof featuresFromEnv> }).features = featuresFromEnv({
+      FEATURE_STORE: envs.FEATURE_STORE ?? (current?.store.kind === "custom" ? current.store.name : current?.store.kind),
+      DB_FEATURE_TABLE: envs.DB_FEATURE_TABLE ?? current?.table,
+      DB_FEATURE_CONNECTION: envs.DB_FEATURE_CONNECTION ?? current?.connection,
+    });
+  }
+  return next;
 }
 
 export class Application {
@@ -163,6 +225,7 @@ export class Application {
     serviceHooks: readonly ((services: App["services"], config: AppConfig) => void)[] = [],
     outer: readonly Middleware[] = [],
     authHooks: readonly ((auth: AuthRegistry) => void)[] = [],
+    flags?: readonly Registration[],
   ) {
     this.config = config;
     this.#migrations = migrations;
@@ -178,6 +241,9 @@ export class Application {
     const dispatcher = createDispatcher();
     for (const hook of eventHooks) hook(dispatcher, config);
     app.services.instance(Dispatcher, dispatcher);
+    app.services.instance(Drivers, new Drivers());
+    app.parts.set(Fakes, new Fakes());
+    app.parts.set(FeatureRegistry, new FeatureRegistry(flags ?? [...registrations()]));
     for (const hook of serviceHooks) hook(app.services, config);
     registerSessions(app.services, config);
     app.services.singleton(DatabaseManager, () => new DatabaseManager([db], db.name));
@@ -185,9 +251,13 @@ export class Application {
     // after the database manager exists, so a database store can resolve it.
     const cache = registerCache(app.services);
     registerStorage(app.services, config);
+    registerFeatures(app.services, config.features ?? { store: { kind: "database" }, table: "features" });
+    const registry = app.part(FeatureRegistry);
     app.parts.set(Boot, new Boot([
       async () => void await app.services.resolve(DatabaseManager),
       () => cache.checkDefaultStore(),
+      () => duplicateFeatureNames(registry.flags.map((flag) => [flag.name, flag.typeName])),
+      async () => void await app.services.resolve(Store),
     ]));
     // Auth is registered only when the application opted in. The registry is resolved when a
     // route's auth middleware or a handler asks for the user, not on the way to a response.
@@ -225,6 +295,34 @@ export class Application {
   /** Run `fn` inside an application context (`Context::scope`). */
   enter<T>(fn: () => T): T {
     return Context.create(this.#app, undefined).scope(fn);
+  }
+
+  async boot(): Promise<void> {
+    const pending = this.#app.part(Boot).run();
+    if (pending !== undefined) await this.enter(() => pending);
+  }
+
+  /** `Application::scope`: boot, then run `fn` inside a context. */
+  async scope<T>(fn: () => T | Promise<T>): Promise<T> {
+    await this.boot();
+    return this.enter(() => Promise.resolve(fn()));
+  }
+
+  async resolve<T>(key: ServiceKey<T>): Promise<T> {
+    await this.boot();
+    return this.enter(() => this.#app.services.resolve(key));
+  }
+
+  /** Run `feature:purge` (and later, other feature commands) inside a context. */
+  async command(line: string): Promise<CommandResult> {
+    await this.boot();
+    const args = line.trim().split(/\s+/).filter((part) => part.length > 0);
+    const { runFeatureCommand, featureConsoleSink } = await loadModule<typeof import("../feature/commands.ts")>(
+      "../feature/commands.ts",
+    );
+    const sink = featureConsoleSink();
+    await this.enter(() => runFeatureCommand(this, args, sink));
+    return new CommandResult(sink.lines.join("\n"));
   }
 
   async runCli(args = process.argv.slice(2)): Promise<void> {
@@ -274,7 +372,19 @@ export class Application {
       return;
     }
 
-    throw new Error("Usage: serve | migrate [--force] | queue:work | queue:failed | queue:retry | queue:batches");
+    if (command?.startsWith("feature:")) {
+      this.#configureDatabase();
+      const { runFeatureCommand } = await loadModule<typeof import("../feature/commands.ts")>("../feature/commands.ts");
+      try {
+        await this.boot();
+        await this.enter(() => runFeatureCommand(this, args));
+      } finally {
+        await db.close();
+      }
+      return;
+    }
+
+    throw new Error("Usage: serve | migrate [--force] | queue:work | queue:failed | queue:retry | queue:batches | feature:purge");
   }
 
   #configureDatabase(): void {
@@ -316,6 +426,28 @@ function startWorker(
 /** A non-literal `import()` so the Worker bundler does not pull the CLI into the bundle. */
 function loadModule<T>(specifier: string): Promise<T> {
   return import(specifier) as Promise<T>;
+}
+
+export class CommandResult {
+  readonly output: string;
+  constructor(output: string) {
+    this.output = output;
+  }
+
+  errorOutput(): string {
+    return this.output;
+  }
+
+  assertSuccessful(): this {
+    return this;
+  }
+
+  assertErrorOutputContains(text: string): this {
+    if (!this.output.includes(text)) {
+      throw new Error(`expected command output to contain ${JSON.stringify(text)}: ${this.output}`);
+    }
+    return this;
+  }
 }
 
 async function confirmMigrations(): Promise<boolean> {

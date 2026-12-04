@@ -11,7 +11,7 @@ The benchmark lives in a separate repo, which includes this one as a submodule: 
 | Path | What |
 |---|---|
 | `app/` | The chirper app. It mirrors `laravel-rust/src` file by file and is the API contract. |
-| `packages/framework/` | `@laravel-ts/framework`: `/http` (router, route-model binding, middleware, JSON and HTML error pages), `/foundation` (Application builder, env config, `serve` / `migrate` CLI), `/client` (outgoing HTTP over `fetch`: fakes, retries, uploads), `/db` (MySQL pool, query builder, Model, `belongsTo` eager loading, paginator, schema and migrations), `/validation` (rules, `input()` validated types, request integration and the 422 response), `/cache`, `/events`, `/queue`, and `/cookie`, `/session` and `/crypt` (cookies, sessions and CSRF on the `Routing.web` group). |
+| `packages/framework/` | `@laravel-ts/framework`: `/http` (router, route-model binding, middleware, JSON and HTML error pages), `/foundation` (Application builder, env config, `serve` / `migrate` CLI), `/client` (outgoing HTTP over `fetch`: fakes, retries, uploads), `/db` (MySQL pool, query builder, Model, `belongsTo` eager loading, paginator, schema and migrations), `/validation` (rules, `input()` validated types, request integration and the 422 response), `/cache`, `/events`, `/queue`, `/feature` (Pennant-style flags), and `/cookie`, `/session` and `/crypt` (cookies, sessions and CSRF on the `Routing.web` group). |
 | `packages/framework/HTTP_PARITY.md`, `DB_PARITY.md`, `VALIDATION_PARITY.md` | What was ported from Laravel Rust, what was skipped, and why. |
 | `conformance/` | 26 golden HTTP fixtures captured from the real Laravel Rust app, and a byte-level diff runner. |
 | `PLAN.md` | The original plan and the contract the agent workers followed. |
@@ -75,6 +75,12 @@ Not ported: `tests/tracing_policy.rs` (OpenTelemetry export policy, not authoriz
 `@laravel-ts/framework/queue` ports the Laravel Rust queue core: jobs (`job(Class, spec)` in place of `#[derive(Job)]`), the version-1 payload, dispatch and `after_commit`, the sync and database drivers, the jobs / failed_jobs / batch migrations, the worker (tries, backoff, timeouts, `max_errors`, failed jobs), middleware, callbacks, chains, batches, debounce, events, the fake, and the `queue:*` commands. The commands load lazily from `Application.runCli`, so they stay out of the Worker bundle.
 
 Not ported: the Redis driver (`src/queue/redis.rs`), the SQS driver (`src/queue/sqs.rs`), and Laravel Cloud (`src/queue/cloud.rs`). Naming one of those connections and opening it throws the same feature error the Rust crate raises when the feature is off. A JavaScript timeout races the job; it cannot cancel the running function the way a Rust abort does.
+
+## Feature flags (`@laravel-ts/framework/feature`)
+
+Pennant-style flags from `laravel-rust-feature-0.1.4`. `flag(name, spec)` replaces `#[flag]`. Checks (`active`, `inactive`, `someAreActive`, `allAreActive`, `value`), writes (`activate`, `activateWith`, `deactivate`, `forget`, `purge`), `load`, the memory and database stores (including the `features` table migration), `RequireFeature` / `ShareFeatures`, and `feature:purge` are ported. `actingAs()` stands in for unported auth. `sharedValue(name)` is `feature(name)` in templates.
+
+Not ported: minijinja templates (`tests/feature_templates.rs` uses `sharedValue` instead), Redis as a store, and Laravel PHP's `FeatureUpdated` events (they are not in the Rust crate). `FEATURE_STORE` defaults to `database`; `Application.configure().forTesting()` selects `memory`.
 
 ## HTTP client (`@laravel-ts/framework/client`)
 
