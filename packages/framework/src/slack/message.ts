@@ -93,4 +93,23 @@ export class Message {
     checkMessageBlocks(this);
     return this.toJson();
   }
+
+  /**
+   * Rebuild a message from {@link toJson} (`slack/message.rs` `Deserialize`).
+   * Blocks come back as raw JSON, which is what a queued delivery posts.
+   */
+  static fromJson(value: Record<string, unknown>): Message {
+    const text = typeof value.text === "string" ? value.text : "";
+    const message = new Message("");
+    message.#text = text;
+    const blocks = Array.isArray(value.blocks) ? value.blocks : [];
+    for (const block of blocks) {
+      if (block !== null && typeof block === "object") message.block(block as Record<string, unknown>);
+    }
+    for (const [key, item] of Object.entries(value)) {
+      if (key === "text" || key === "blocks") continue;
+      message.#options.set(key, item);
+    }
+    return message;
+  }
 }

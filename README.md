@@ -72,11 +72,17 @@ Not ported: `tests/tracing_policy.rs` (OpenTelemetry export policy, not authoriz
 
 ## SMS (`@laravel-ts/framework/sms`)
 
-Ports Laravel Rust text messaging (`laravel-rust-notifications-0.1.4/src/sms/*`): `PhoneNumber`, `Message`, `to().send()` / `queue()`, the Telnyx sender over `@laravel-ts/framework/client` (fakes included), the `log` sender, queued `laravel.sms.deliver.v1` jobs with encrypted payloads, and `sms.fake()` for tests. Config follows `config/sms.rs` (`SMS_SENDER`, `SMS_FROM`, `TELNYX_KEY`, queue env vars). Not ported: notification channel wiring (`notification.rs`).
+Ports Laravel Rust text messaging (`laravel-rust-notifications-0.1.4/src/sms/*`): `PhoneNumber`, `Message`, `to().send()` / `queue()`, the Telnyx sender over `@laravel-ts/framework/client` (fakes included), the `log` sender, queued `laravel.sms.deliver.v1` jobs with encrypted payloads, and `sms.fake()` for tests. Config follows `config/sms.rs` (`SMS_SENDER`, `SMS_FROM`, `TELNYX_KEY`, queue env vars). Notification delivery is below.
 
 ## Slack (`@laravel-ts/framework/slack`)
 
-Ports Slack messaging helpers (`laravel-rust-notifications-0.1.4/src/slack/*`): Block Kit builders, markdown escaping helpers, `Route` + `send()` (bot token and incoming webhooks), pre-send limit checks, `interactions` request handling with HMAC verification (`crypto.subtle` / `hmacVerify`), OAuth `authorizeUrl` / `install`, and `slackAction()` registration in place of `#[slack::action]`. Register `interactions` on an API route and set `SLACK_SIGNING_SECRET` like Rust. Not ported: the `slack_markdown!` proc-macro formatting specs (a tagged `markdown` template covers the common case), notification Slack channel (`notification/slack.rs`), and `#[slack::action]` macro job options beyond `registerAction`.
+Ports Slack messaging helpers (`laravel-rust-notifications-0.1.4/src/slack/*`): Block Kit builders, markdown escaping helpers, `Route` + `send()` (bot token and incoming webhooks), pre-send limit checks, `interactions` request handling with HMAC verification (`crypto.subtle` / `hmacVerify`), OAuth `authorizeUrl` / `install`, and `slackAction()` registration in place of `#[slack::action]`. Register `interactions` on an API route and set `SLACK_SIGNING_SECRET` like Rust. Not ported: the `slack_markdown!` proc-macro formatting specs (a tagged `markdown` template covers the common case) and `#[slack::action]` macro job options beyond `registerAction`. The notification Slack channel is below.
+
+## Notifications (`@laravel-ts/framework/notification`)
+
+Ports `laravel-rust-notifications` `notification.rs`, `notification/fake.rs`, and `notification/slack.rs`. `to(notifiable).send(notification)` and `.queue(notification)` pick channels with `channels(notifiable, selected)` (or every channel in `static channels`), build every message first, then send or queue. A message that fails to build — a missing view, `check`, or a number that is not E.164 — sends and queues nothing. Mail and SMS go through those modules (one encrypted job per notifiable and channel, mail on `MAIL_QUEUE`, SMS on `SMS_QUEUE`). Slack is the job `laravel.slack.deliver.v1`. `defineChannel({ name, send })` is `#[notification::channel]`: three tries, 10s then 60s, route and message encrypted with the app key. `fake()` records sent and queued notifications (including package-channel messages, matched by route) and does not touch the mail or SMS fakes. It still rejects a queue connection the real queue would reject.
+
+Not ported: the `#[notification]` macro (a class lists `static channels` and implements `mail` / `sms` / `slack` / `message`), `Authenticated` and `HasMany` as notifiables, and `loaded_relationships_work_directly_as_notifiables` in `laravel-rust-0.1.4/tests/notifications.rs` (sqlite `HasMany` / `BelongsTo` / `BelongsToMany` models).
 
 ## Queue
 
@@ -110,7 +116,7 @@ Views are the slice mail needs. `view("mail.shipped", data)` reads `resources/vi
 
 HTML becomes the text body the way `mail/text.rs` does. Attachments share a 25 MiB limit. URL errors name the file and omit credentials and the query string.
 
-Not ported: SMS, Slack, notifications, the `#[derive(Mailable)]` macro (a class implements `build()`), Markdown mail beyond the shipped components, and the `ses` feature flag (SES is always built). `Authenticated` users and `HasMany` recipients are not converted automatically. Multipart uploads are not parsed into `UploadedFile` on the request; `Attachment.fromUpload` still sniffs bytes when you already have an upload.
+Not ported: the `#[derive(Mailable)]` macro (a class implements `build()`), Markdown mail beyond the shipped components, and the `ses` feature flag (SES is always built). SMS, Slack, and notifications have their own sections. `Authenticated` users and `HasMany` recipients are not converted automatically. Multipart uploads are not parsed into `UploadedFile` on the request; `Attachment.fromUpload` still sniffs bytes when you already have an upload.
 
 ## Parity highlights
 
