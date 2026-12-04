@@ -72,6 +72,12 @@ Outgoing requests use the runtime `fetch` API (Node, Bun, Deno, Workers). The mo
 
 Not ported from `laravel-rust-client`: reqwest transport hooks beyond redirect policy (`configureTransport` accepts a small `TransportBuilder`), per-chunk network streaming timeouts (buffered `fetch` reads the full body), connection-pool identity tests, SSE `events()`, `fake_image` PNG helpers, and OpenTelemetry client spans.
 
+## Storage (`@laravel-ts/framework/storage`)
+
+Ports `laravel-rust-http` `storage.rs` and `src/storage/*` for local disks, read-through pairs, signed and public URLs, multipart upload storage (`UploadedFile` / `PendingStore`), `FileResponse` serving, and storage fakes for tests. The Node driver lives in `local-node.ts` and loads dynamically so the Worker bundle does not eagerly import `node:fs`; unmatched routes can still serve mounted public disks.
+
+Not ported: S3 (`s3.rs`) and Laravel Cloud (`laravel_cloud.rs`). Configuring an S3 disk fails with `unsupported storage operation: enable the \`s3\` feature to use S3 disks`, matching Rust without the `s3` feature. Shared bucket protocol helpers in `bucket.rs` are omitted with those drivers.
+
 ## Parity highlights
 
 - The JSON is byte-identical to Laravel Rust's, including paginator links and meta, timestamp format and eager-loaded author nesting.

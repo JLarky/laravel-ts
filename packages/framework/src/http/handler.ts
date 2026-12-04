@@ -218,25 +218,35 @@ export async function responseBoundary(
     response = pendingError(error);
   }
 
-  response = servePendingFile(response);
+  const replay = new Request(snapshot.url, { method: snapshot.method, headers: snapshot.headers });
+  response = await servePendingFile(response, replay);
   const error = PENDING_ERROR in response
     ? (response as Response & { [PENDING_ERROR]: unknown })[PENDING_ERROR]
     : undefined;
   if (error === undefined) return response;
 
   // `boundary.rs:99` rebuilds the request from the snapshot before rendering.
-  // `params` is cloned with the extensions and is not part of the rendered body.
   void snapshot.params;
-  const request = new Request(snapshot.url, { method: snapshot.method, headers: snapshot.headers });
-  return renderError(error, request, api, state.debug);
+  return renderError(error, replay, api, state.debug);
 }
 
 /**
  * `boundary.rs:117` `serve_pending_file`. Neither extension is set on a JSON response,
  * so both removals miss. The lookups still run.
  */
-function servePendingFile(response: Response): Response {
+async function servePendingFile(response: Response, request: Request): Promise<Response> {
   if (PENDING_FILE in response) return response;
-  if (PENDING_STORAGE in response) return response;
+  if (PENDING_STORAGE in response) {
+    const pending = (response as Response & { [PENDING_STORAGE]: import("../storage/web.ts").FileResponse })[PENDING_STORAGE];
+    const { resolvePendingStorage } = await import("../storage/web.ts");
+    const served = await resolvePendingStorage(pending, request.method, request.headers);
+    const merged = new Response(served.body, { status: served.status, headers: served.headers });
+    for (const [key, value] of response.headers) {
+      if (!["content-type", "content-length", "content-range", "content-disposition"].includes(key)) {
+        merged.headers.set(key, value);
+      }
+    }
+    return merged;
+  }
   return response;
 }

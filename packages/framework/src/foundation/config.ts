@@ -3,6 +3,7 @@ import process from "node:process";
 import { parseEnv } from "node:util";
 import { onWorkers } from "../runtime/host.ts";
 import { sessionFromEnv, type SessionConfig } from "../session/config.ts";
+import type { FilesystemsConfig } from "../storage/config.ts";
 
 export type DatabaseEnv = Readonly<Record<string, string>>;
 
@@ -22,6 +23,10 @@ export interface AppConfig {
   readonly port: number;
   /** Application base path for relative `body_file` / `attach` paths (`config.app.base_path`). */
   readonly basePath?: string;
+  /** `config.filesystems` (`config/filesystems.rs`). */
+  readonly filesystems?: FilesystemsConfig;
+  /** `config.app.signed_url_ignore` — extra query params ignored when checking signatures. */
+  readonly signedUrlIgnore?: readonly string[];
 }
 
 /** Hyperdrive's binding: the fields Cloudflare's mysql2 example passes to `createConnection`. */

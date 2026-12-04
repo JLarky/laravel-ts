@@ -7,6 +7,7 @@ import { Router } from "../http/router.ts";
 import { registerSessions } from "../session/drivers.ts";
 import { onWorkers } from "../runtime/host.ts";
 import { registerCache } from "../cache/manager.ts";
+import { registerStorage } from "../storage/manager.ts";
 import { Client } from "../client/client.ts";
 import { createDispatcher, Dispatcher } from "../events/index.ts";
 import { Boot } from "./boot.ts";
@@ -160,6 +161,7 @@ export class Application {
     // `foundation/mod.rs:1235` inserts the cache manager; `boot.rs:60` checks its default store
     // after the database manager exists, so a database store can resolve it.
     const cache = registerCache(app.services);
+    registerStorage(app.services, config);
     app.parts.set(Boot, new Boot([
       async () => void await app.services.resolve(DatabaseManager),
       () => cache.checkDefaultStore(),
