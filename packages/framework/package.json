@@ -12,7 +12,8 @@
     "./events": "./src/events/index.ts",
     "./crypt": "./src/crypt/index.ts",
     "./cookie": "./src/cookie/index.ts",
-    "./session": "./src/session/index.ts"
+    "./session": "./src/session/index.ts",
+    "./queue": "./src/queue/index.ts"
   },
   "dependencies": {
     "mysql2": "^3.14.0"

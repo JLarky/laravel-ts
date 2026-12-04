@@ -343,6 +343,23 @@ export class Context {
     return this.#state.values;
   }
 
+  /**
+   * `Context::fresh`: a new context of the same application, with its own values. A queued job
+   * runs here (`queue/payload.rs:334`).
+   */
+  fresh(): Context {
+    return Context.create(this.#state.app, this.#state.request);
+  }
+
+  /** `Context::restore_values` (`payload.rs:336`): replace this context's logged and hidden values. */
+  restoreValues(logged: Record<string, unknown>, hidden: Record<string, unknown>): void {
+    const values = this.#state.values;
+    values.logged.clear();
+    values.hidden.clear();
+    for (const [key, value] of Object.entries(logged)) values.logged.set(key, value);
+    for (const [key, value] of Object.entries(hidden)) values.hidden.set(key, value);
+  }
+
   /** `Internals::database_routing` (`mod.rs:534`): the context's read/write routing for connection `id`. */
   databaseRouting(id: number): RoutingState {
     return this.#state.databaseRouting.get(id);
@@ -371,4 +388,9 @@ export class Context {
 /** `context::add` (`values.rs:42`): record a value that every log line of the current context carries. */
 export function addContextValue(key: string, value: unknown): void {
   Context.expect("laravel::context::add()").values().logged.set(key, value);
+}
+
+/** `context::add_hidden` (`values.rs`): a value that is stored on a job but not written to logs. */
+export function addHiddenContextValue(key: string, value: unknown): void {
+  Context.expect("laravel::context::add_hidden()").values().hidden.set(key, value);
 }

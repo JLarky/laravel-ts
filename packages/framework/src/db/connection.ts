@@ -7,6 +7,7 @@ import { Hooks, type SqlDriver } from "./diagnostics.ts";
 import { Parking, type ConnectionLease } from "./pools.ts";
 import { CONNECTION_ID, type RoutingState } from "./routing.ts";
 import { runRead, runWrite } from "./query.ts";
+import { captureAfterCommit, flushAfterCommit } from "./after-commit.ts";
 import { transactions } from "./scope.ts";
 import { Schema } from "./schema.ts";
 
@@ -149,7 +150,13 @@ export class Database {
    */
   async transaction<T>(fn: (tx: Transaction) => Promise<T>): Promise<T> {
     const driver = await this.driver();
-    return driver.transaction((executor) => transactions.run(executor, () => fn(new Transaction(this))));
+    // Held until after COMMIT (`db/callbacks.rs`). A throw rolls back and drops the work.
+    const pending: Array<() => Promise<void>> = [];
+    const result = await driver.transaction((executor) =>
+      transactions.run(executor, () => captureAfterCommit(pending, () => fn(new Transaction(this)))),
+    );
+    await flushAfterCommit(pending);
+    return result;
   }
 
   async close(): Promise<void> {

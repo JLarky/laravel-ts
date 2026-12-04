@@ -12,6 +12,7 @@ import type { Services } from "../foundation/container.ts";
 import { Dispatcher } from "./dispatcher.ts";
 import type { EventKey } from "./event.ts";
 import { interceptFake } from "./fake.ts";
+import { pushQueuedListeners } from "./queued.ts";
 
 function dispatcherOf(services: Services): Dispatcher {
   const dispatcher = services.built(Dispatcher);
@@ -44,6 +45,7 @@ async function dispatchWithContext<E>(
   }
 
   await dispatcher.run(eventKey, event, context.services(), () => true);
+  await pushQueuedListeners(eventKey, event, dispatcher.fakes.records(eventKey));
 }
 
 /**
